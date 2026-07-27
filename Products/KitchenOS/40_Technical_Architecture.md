@@ -1655,7 +1655,7 @@ GitHub
 | Cache | Memorystore (Redis) | Home screen state, AI recommendations, pantry summary. |
 | Object Storage | Cloud Storage | Receipt images, attachments. Metadata stored in Postgres. |
 | Document Understanding | Multimodal LLM via AI Provider Abstraction | Structured receipt extraction with per-field confidence; model choice per AI Governance Model Evaluation (ADR-012). |
-| Authentication | Firebase Authentication | Email, Google, Apple Sign-In. Native Flutter SDK. |
+| Authentication | Firebase Authentication (Identity Platform tier) | Email, Google, Apple Sign-In. Native Flutter SDK. Identity Platform upgrade required for blocking functions (ADR-017) and App Check/reCAPTCHA Enterprise (ADR-016) — see ADR-018. |
 | Push Notifications | Firebase Cloud Messaging | Android and iOS notifications from a single API. |
 | Secrets | Secret Manager | API keys and credentials. Never hardcoded. |
 | CI/CD | GitHub Actions + Cloud Build | Automated builds, tests, and deployments. |
