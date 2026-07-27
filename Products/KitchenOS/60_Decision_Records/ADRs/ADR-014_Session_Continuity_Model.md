@@ -5,7 +5,7 @@ type: adr
 status: accepted
 owner: architecture
 depends_on: [ADR-009]
-referenced_by: [ADR-015]
+referenced_by: [ADR-015, ADR-018]
 operating_principles: ["5. Earn Trust Through Transparency", "7. Truth Before Convenience", "8. We Are Stewards, Not Owners", "9. Simplicity Is a Feature"]
 tags: [authentication, session-management, security, multi-device, biometric, jwt, refresh-token]
 date: 2026
@@ -18,6 +18,8 @@ date: 2026
 **Deciders:** Product Architect, Founder
 **Stage Gate:** Stage 5 of Product Development Lifecycle
 **Operating Principles:** 5 (Earn Trust Through Transparency), 7 (Truth Before Convenience), 8 (We Are Stewards, Not Owners), 9 (Simplicity Is a Feature)
+
+> **Amended 2026-07-27 by ADR-018** — scope: the "refresh token" throughout this record is now Firebase Authentication's SDK-managed refresh token (issued and rotated by Firebase, not self-issued by our backend), and "revoke every other session" is implemented via Firebase Admin SDK's refresh-token revocation plus our own Redis active-session record, not a purely self-owned session store; decision: unchanged. Single active session per identity, biometric-gated resume exactly as decided below. See History.
 
 ---
 
@@ -109,6 +111,7 @@ Rejected because: an unresolved contradiction between two sections of the same a
 |---|---|---|---|
 | 2026-07-21 | Proposed | Product Architect | Session/offline-cache architecture review and resolution conversation |
 | 2026-07-21 | Accepted | Founder | Same review conversation — single-session and biometric-gated-resume policy confirmed |
+| 2026-07-27 | Amended by ADR-018 | Founder, Product Architect | ADR-018 resolved a separate contradiction (TA §23B's Firebase Authentication vs. §37.A/§37.B's self-issued token) in favor of Firebase; this record's refresh-token language is reframed accordingly. The decision itself — single session, biometric-gated resume — is unchanged |
 
 ---
 
@@ -119,6 +122,7 @@ Rejected because: an unresolved contradiction between two sections of the same a
 - `Products/KitchenOS/70_UX_Design_System/02_Authentication_Wireframes.md` (DOC-072) — "Offline vs. Logged Out" section
 - ADR-009: Privacy-by-Design — Identity Isolation
 - ADR-015: Offline Cache Encryption Strategy (shares the same biometric/PIN gate)
+- ADR-018: Firebase Authentication for Credential Storage — amends this record's refresh-token language, decision unchanged
 - `Company/Governance/GDRs/GDR-002_Privacy_By_Design.md`, §7 (Breach Containment)
 - OWASP MASVS-AUTH-2 (industry reference used in resolving this decision)
 
