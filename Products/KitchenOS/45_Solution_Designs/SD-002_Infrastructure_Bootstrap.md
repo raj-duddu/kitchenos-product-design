@@ -147,6 +147,7 @@ There are no application modules at this stage — the equivalent breakdown is b
 - **Source of truth:** `Products/KitchenOS/40_Technical_Architecture.md` §37.6 — this SD implements that section exactly; no deviations, additions, or new technology choices are introduced here.
 - **New infrastructure requiring an ADR:** none — every service provisioned here (Cloud Run, Cloud SQL, Memorystore, Cloud Storage, Secret Manager, Firebase/Identity Platform) is already covered by an Accepted ADR (ADR-001 through ADR-006, ADR-018). Per `Company/Governance/Architecture_Governance.md`, that means this work does not itself trigger a new ADR — it is pure execution of already-Accepted decisions.
 - **Environment topology (staging vs. production):** the Engineering Handbook's CI/CD pipeline (§42.5) requires a distinct staging deploy before production, but neither TA §37.6 nor the Handbook specifies whether staging and production share a GCP project (two Cloud SQL databases, two Cloud Run services) or use fully separate projects. This SD recommends **separate GCP projects** (`kitchenos-staging`, `kitchenos-prod`) — cleaner IAM/billing isolation, no risk of a staging migration touching production data, standard GCP practice — but this is a real open decision, not yet made anywhere. See Open Questions.
+- **Region:** `us-central1` (Iowa) for all regional resources (Cloud Run, Cloud SQL, Memorystore, Cloud Storage, Cloud Functions) — locked per Open Questions #1. Both staging and production projects use the same region; only the topology (separate projects vs. shared) remains open.
 
 ---
 
@@ -162,6 +163,9 @@ There are no application modules at this stage — the equivalent breakdown is b
 3. Enable required APIs ─────►│  (Cloud Run, Cloud SQL Admin,
                               │   Secret Manager, Cloud Storage,
                               │   Artifact Registry, Cloud Build)
+                              │  Region for all regional resources
+                              │  below: us-central1 (locked, see
+                              │  Open Questions #1)
 4. Link Firebase project ────►│─────────────────────►│
 5. Upgrade to Identity        │                       │
    Platform tier (ADR-018) ───┼──────────────────────►│
@@ -232,7 +236,7 @@ Steps 1–3 and 5 (billing, project creation, Identity Platform tier upgrade) re
 ## Privacy Impact
 
 - **No user data exists yet** — this SD is infrastructure-only.
-- **GCP/Firebase region selection has lasting privacy consequences** even though no data exists yet: whatever region is chosen here becomes where all future household PII (per GDR-002) is stored and processed. GDR-002 doesn't mandate a specific region — it states principles (data minimization, purpose limitation) that are region-agnostic — so this is a genuinely open decision, not a gap in GDR-002. See Open Questions.
+- **GCP/Firebase region: locked to `us-central1`** (Open Questions #1). All future household PII (per GDR-002) will be stored and processed there. GDR-002 doesn't mandate a specific region — it states region-agnostic principles (data minimization, purpose limitation) — so this was a deliberate MVP-0 choice, not a compliance requirement, made on the basis of a US-only launch market. Revisit explicitly, not silently, if KitchenOS ever expands to a region where data residency expectations differ (e.g. EU users under GDPR).
 - **ConsentGrant:** N/A — no consent-governed data flows exist at this stage.
 
 ---
@@ -308,7 +312,7 @@ Then Admin SDK verification succeeds and resolves to a newly created row
 
 | # | Question | Owner | Status |
 |---|---|---|---|
-| 1 | GCP/Firebase region selection — no ADR or GDR mandates a specific region; whatever is chosen here becomes the long-term data residency for all household PII (GDR-002). | Founder | Open — should be decided before step 2 of the Bootstrap Sequence, not after |
+| 1 | GCP/Firebase region selection | Founder | **Resolved 2026-07-27 — `us-central1` (Iowa).** Rationale: cheapest GCP region tier at MVP-0 scale; the default fallback region for Cloud Functions, which matters directly for ADR-017's `beforeCreate` blocking function; balanced latency for a US-only MVP audience (Product Vision's example households and regional-pricing framing are US-based); 87% carbon-free energy. Accepted trade-off: this locks in US-only data residency, and the Cloud Storage/Firestore default-location setting is immutable once provisioned — revisit only as a deliberate future decision (e.g. international expansion), not a casual change. Not elevated to a standalone ADR — treated as a parameter within the already-Accepted ADR-002 (GCP), consistent with how instance-tier sizing is treated in Cost Shape above. |
 | 2 | Staging/production topology: separate GCP projects (this SD's recommendation) vs. shared project with separate databases. Neither TA §37.6 nor the Engineering Handbook specifies this. | Founder + Architect | Open — recommend resolving before step 2 |
 | 3 | Database migration tooling (e.g., Prisma Migrate, TypeORM migrations, Flyway, or plain SQL scripts) — not specified anywhere in TA or the Engineering Handbook. Needed before the `domain_events`/`identities` bootstrap in this SD can actually run. | Tech Lead | Open — blocks Data Model step of Bootstrap Sequence |
 | 4 | Should a formal `ARC-XXX` Architecture Review checklist (Stage 5 Part A) also be completed for this work, or does citing the already-Accepted foundational ADRs satisfy that gate? Precedent (ARC-001) was written for a feature (PRD-001); this is the first non-feature case. | Founder | Open — process question, not a technical one |
