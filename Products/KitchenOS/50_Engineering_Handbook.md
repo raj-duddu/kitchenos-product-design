@@ -23,7 +23,7 @@ date: 2026
 - Flutter.
 - SQLite with Drift.
 - Riverpod.
-- Firebase Authentication (Flutter SDK).
+- Firebase Authentication, upgraded to Identity Platform tier (required for blocking functions and App Check/reCAPTCHA Enterprise — ADR-018, ADR-016, ADR-017).
 - Firebase Cloud Messaging (push notifications).
 
 ### 42.2 Backend

@@ -50,7 +50,7 @@ Product Design/
 │       ├── 45_Solution_Designs/
 │       ├── 50_Engineering_Handbook.md
 │       ├── 60_Decision_Records/
-│       │   ├── ADRs/                ← ADR-001 – ADR-017
+│       │   ├── ADRs/                ← ADR-001 – ADR-018
 │       │   ├── PDRs/                ← PDR-001 – PDR-012
 │       │   └── UXDRs/               ← (none yet)
 │       ├── 70_UX_Design_System/
