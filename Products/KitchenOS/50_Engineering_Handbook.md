@@ -90,6 +90,19 @@ The `domain_events` append-only table, materialized household state views, rever
 - **Safety-critical paths (allergy rejection, unsafe recommendation block):** 100%. No exceptions.
 - **Controllers and UI glue code:** lower coverage is acceptable.
 
+### Production Quality Targets
+
+Engineering/operational health signals — distinct from the product-trust metrics owned by `Products/KitchenOS/10_Product_Vision.md` §10.2. Both targets below are *(provisional)*: first-pass numbers with no empirical baseline (no production traffic exists yet to measure against), meant to give monitoring something to instrument against rather than serve as accepted SLAs. Recalibrate with real production data and drop the marker once that happens.
+
+| Metric | Target |
+|---|---:|
+| Crash-free session rate *(provisional)* | 99.5%+ |
+| Recommendation generation latency *(provisional)* | Less than 3 seconds from data availability to displayed recommendation |
+
+Recommendation generation latency is a system-performance metric — how fast the AI produces output once data is available. It is distinct from "Time-to-first-accepted-recommendation" in the Product Vision Spin Metrics table (§51A), which measures product cold-start: how long a new household takes to reach its *first accepted* recommendation, a multi-day journey metric, not a latency metric. Don't conflate the two despite the similar names.
+
+Neither of these has a capture/monitoring pipeline defined yet — see `Products/KitchenOS/90_Platform_Operations/OPS-001_Monitoring_Signals_Backlog.md`. Once a feature's Architecture Review names the concrete signal source for either of these (e.g., which service emits recommendation-generation timing), add it there.
+
 ### KitchenOS-Specific Test Priorities
 
 **Event sourcing integrity:**

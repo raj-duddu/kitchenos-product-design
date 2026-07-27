@@ -576,13 +576,15 @@ A recommendation should count only when it is:
 | Food waste reduction | 30% reduction |
 | Budget forecast accuracy | 90% |
 | Daily active usage | Becomes part of daily routine |
-| Undo usage rate | Less than 5% of confirmed actions |
-| Household Timeline engagement | Reviewed weekly by 50%+ of active households |
+| Undo usage rate *(provisional)* | Less than 5% of confirmed actions |
+| Household Timeline engagement *(provisional)* | Reviewed weekly by 50%+ of active households |
 | Tell-us-more engagement rate | Tracked, no fixed target |
-| Crash-free session rate | 99.5%+ |
-| Recommendation generation latency | Less than 3 seconds from data availability to displayed recommendation |
 
-A high undo rate is a trust signal, not a feature-health signal — it means AI output is being second-guessed, not that undo is working well. Tell-us-more engagement rate measures how often users tap the "tell us more" prompt required on low-confidence outputs (`Company/Governance/AI_Governance.md`, Confidence and Explanation Requirements) — it has no fixed target deliberately: a low rate can mean users trust the system enough not to dig deeper, or that they've stopped bothering to check; the trend and its correlation with correction rate matters more than the number itself. Recommendation generation latency is a system-performance metric — how fast the AI produces output once data is available — distinct from "Time-to-first-accepted-recommendation" in the Spin Metrics table (Section 51A), which measures product cold-start: how long a new household takes to reach its first accepted recommendation, a multi-day journey metric, not a latency metric. Don't conflate the two despite the similar names.
+A high undo rate is a trust signal, not a feature-health signal — it means AI output is being second-guessed, not that undo is working well. Tell-us-more engagement rate measures how often users tap the "tell us more" prompt required on low-confidence outputs (`Company/Governance/AI_Governance.md`, Confidence and Explanation Requirements) — it has no fixed target deliberately: a low rate can mean users trust the system enough not to dig deeper, or that they've stopped bothering to check; the trend and its correlation with correction rate matters more than the number itself.
+
+*(provisional)* on undo usage rate and Household Timeline engagement: both targets are first-pass numbers with no empirical basis — no household usage data exists yet to calibrate against. They exist to give early instrumentation something to measure against, not as accepted product commitments. Recalibrate with real MVP-0 usage data and drop the marker once that happens.
+
+Crash-free session rate and recommendation generation latency were previously listed here but moved to `Products/KitchenOS/50_Engineering_Handbook.md` §42.5 (Production Quality Targets) — they're engineering/operational health signals, not product-trust signals, and belong with the other quality bars engineering owns, not in the product success-metrics table.
 
 Each metric should define:
 
