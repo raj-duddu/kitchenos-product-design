@@ -133,6 +133,17 @@ A human being in the KitchenOS domain. Global and portable across households.
 - `PersonProfile` owns all stable facts about a Person: age group, dietary restrictions, allergies, goals, and any health measurements required by an active goal (e.g. height, weight). There is no separate `HealthProfile` — a profile-inside-a-profile adds indirection without adding clarity. All stable Person facts live flat on `PersonProfile`.
 - Learned preferences (cuisine affinity, shopping habits, meal acceptance rates) are NOT part of Person. They belong to the Household Intelligence Model.
 - A Person's allergies and goals travel with them to every Household they join. HouseholdMembership does not override PersonProfile facts.
+- **`age_group` is authoritative; `age_range` is an optional refinement that must never contradict it.** As modeled purely as two independent fields, nothing stops an invalid pairing like `age_group: child` with `age_range: 35-44`. The enforced pairing:
+
+  | `age_group` | Allowed `age_range` |
+  |---|---|
+  | `adult` | One of `18-24`, `25-34`, `35-44`, `45-54`, `55+`, or `NULL` |
+  | `teen`, `child`, `infant` | `NULL` only |
+  | not yet provided | `NULL` |
+
+  The `18-24`–`55+` bands are adult-only; they are never reused for other age groups. If child-specific nutrition/portion bands are needed later (e.g. `0-2`, `3-5`, `6-12`, `13-17`), add them as a separate, explicitly-scoped field with its own privacy and safety handling — do not overload `age_range`.
+
+  **Enforcement:** validated in the domain service on every Person create/update — this is the primary and required enforcement point, never left to the client to self-police. Once `persons` has a physical SQL schema (it is currently expressed only as the pseudo-schema below; TA has no `CREATE TABLE persons` yet), a database `CHECK` constraint enforcing the same pairing is required as defense in depth, not as a substitute for domain-service validation.
 
 ### WeeklyMealPlan
 The household's committed meal strategy for a week. Contains a set of MealPlans.
@@ -343,6 +354,9 @@ persons                            ← domain layer: stable facts about a human 
   identity_id       uuid → identities.id   the only bridge to auth layer; never read by AI
   age_group         string         "adult" | "teen" | "child" | "infant"
   age_range         string, nullable   "18-24" | "25-34" | "35-44" | "45-54" | "55+"
+                                    -- adult-only; must be NULL for teen/child/infant.
+                                    -- See Person invariants (Aggregate Roots, above) for
+                                    -- the enforced age_group/age_range pairing.
   created_at        timestamptz
 
 households

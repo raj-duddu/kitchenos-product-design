@@ -43,7 +43,10 @@ Layer 2 — Person (domain schema)
   ├── id  (person_id)    ← used throughout domain, profile, meal session, and AI
   ├── identity_id        ← points up to identities; never read by AI or intelligence layer
   ├── age_group          adult | teen | child | infant
-  └── age_range          25-34 | 35-44 | etc. (optional, for nutrition estimation)
+  └── age_range          25-34 | 35-44 | etc. (optional, adult-only — see Domain Model
+                          Person invariants for the enforced age_group/age_range pairing;
+                          this is a business rule, not an implementation detail, so it is
+                          not restated here)
 
         ↓  person_id
 
