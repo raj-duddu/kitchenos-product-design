@@ -204,6 +204,8 @@ Stage 5 has two parts that may overlap for simple features or run sequentially f
 
 > **Terminology:** Technical Design is the activity. The document it produces is called a **Solution Design (SD)**. These terms are interchangeable in conversation; use "Solution Design" when referring to the document.
 
+> **Numbering:** SD numbers are a single sequence assigned in the order Solution Designs are written — they are **not** the PRD number, and the two will drift apart over time (e.g. SD-002 is cross-cutting infrastructure with no PRD at all; the PRD-002 feature's own Solution Design is a later, higher number). A Solution Design links to its PRD through its `feature:` frontmatter field (`feature: PRD-XXX`, or `feature: N/A — <reason>` for cross-cutting work not tied to a single PRD) — never by assuming the numerals match. This mirrors how ADR/PDR/UXDR numbers already relate to PRD numbers: not at all, by design.
+
 **Activities:**
 - For **simple features**: add a brief Technical Design section to the PRD.
 - For **complex features** (new services, non-trivial data flows, significant domain model changes): write a full Solution Design using `Templates/LLD_Template.md`.

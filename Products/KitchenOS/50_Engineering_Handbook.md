@@ -187,6 +187,9 @@ Build Flutter App
 Build Docker Image
         │
         ▼
+Run DB Migrations (Flyway, dedicated job — ADR-019)
+        │
+        ▼
 Deploy to Staging (Cloud Run)
         │
         ▼
@@ -196,12 +199,17 @@ Smoke Tests
 Manual Approval
         │
         ▼
+Run DB Migrations (Flyway, dedicated job — ADR-019)
+        │
+        ▼
 Production
 ```
 
 The Safety Regression gate must never be skipped, including for hotfixes.
 
 No code merges unless the full pipeline passes.
+
+Migrations never run at application startup (autoscaling would race concurrent Cloud Run instances against the same migration) — always as their own job, before the deploy step in each environment. See ADR-019 for the full migration strategy (versioned SQL, forward-only, expand-and-contract for zero-downtime changes). GitHub Actions authenticates to GCP via Workload Identity Federation, not a long-lived service account JSON key (`Products/KitchenOS/45_Solution_Designs/SD-002_Infrastructure_Bootstrap.md`, Open Question #5).
 
 ### What Not to Test
 

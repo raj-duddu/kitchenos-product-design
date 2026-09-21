@@ -259,7 +259,7 @@ No blocking spinner during cooking. Recipe content is resident before the sessio
 
 ## Technical Design
 
-> Feature is non-trivial (new aggregate lifecycle UI, persistent background timers, offline-first completion, event emission): a full Solution Design is required at Stage 5 — planned as SD-002 in `Products/KitchenOS/45_Solution_Designs/`.
+> Feature is non-trivial (new aggregate lifecycle UI, persistent background timers, offline-first completion, event emission): a full Solution Design is required at Stage 5, in `Products/KitchenOS/45_Solution_Designs/`. SD numbers are assigned sequentially in write order, independent of PRD numbers (`Process/Product_Development_Lifecycle.md`, Stage 5 Part B) — SD-002 was already taken by the infrastructure bootstrap (cross-cutting, no PRD), so Cook Mode's Solution Design will be the next SD number available when it's written, linked back here via its `feature: PRD-002` frontmatter, not by numeral match.
 
 ### Key Technical Decisions (already recorded)
 
