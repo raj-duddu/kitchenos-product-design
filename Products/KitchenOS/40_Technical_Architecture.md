@@ -1954,10 +1954,13 @@ CREATE TABLE identity_sessions (
                                              -- expiry by default
   last_activity_at TIMESTAMPTZ NOT NULL,
   revoked_at TIMESTAMPTZ,  -- set when this session is superseded or explicitly ended
-  created_at TIMESTAMPTZ NOT NULL,
-  
-  INDEX idx_identity_active (identity_id, revoked_at) WHERE revoked_at IS NULL
+  created_at TIMESTAMPTZ NOT NULL
 );
+
+CREATE INDEX idx_identity_active ON identity_sessions (identity_id, revoked_at) WHERE revoked_at IS NULL;
+-- (Index created separately: an inline INDEX clause inside CREATE TABLE is MySQL
+--  syntax, not valid PostgreSQL. Both tables are created in the dedicated `identity`
+--  schema per SD-002 / ADR-009.)
 ```
 
 **No token hash is stored here.** Under the earlier self-issued-JWT design this table stored a hash of the refresh token to verify against; under Firebase, token validity is proven cryptographically (signature verification against Google's public keys, or Admin SDK `verifyIdToken`), not by comparing against a value we stored. This table is now purely a durable, queryable audit record (history, support, security review) — no household information, no PII beyond email. Live session state used for request-time validation lives in Redis, keyed as described in TA §37.B.2 — Redis is the source of truth for "is this session currently valid," while this table is the historical log.

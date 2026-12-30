@@ -828,7 +828,7 @@ household_id        uuid            always present
 actor_type          string          "user" | "system" | "ai" | "expert"
 actor_id            uuid            person_id, system process id, or expert_profile_id
 source_type         string          "cook_mode" | "receipt_scan" | "manual" | "ai_recommendation" | "expert_plan"
-entity_type         string          the aggregate type affected, e.g. "pantry_item"
+entity_type         string          the type of the primary record the event is about, e.g. "pantry_item"
 entity_id           uuid            the affected entity
 occurred_at         timestamptz     when the event happened (not when it was stored)
 payload             jsonb           event-specific data
@@ -841,6 +841,8 @@ privacy_level       string          "household" | "member_only" | "expert_scoped
 
 **Key envelope fields:**
 
+- `entity_type` / `entity_id` — the primary record the event is about: the aggregate root or an entity inside it. The aggregate root remains the sole *emitter* (see Aggregate Root in the Ubiquitous Language) — these fields name the *subject*, not the emitter. This keeps per-record history (e.g. everything that happened to one pantry item) a direct lookup rather than a payload search. An event that is one business fact about many records names the initiating record as its subject and lists the others in `payload`; where per-record history matters, emit one event per record instead.
+- `domain` — the owning bounded context, mirroring the `{context}.*` event grouping above; it is redundant with `event_type` by design (cheap to filter on) and must never contradict it.
 - `correlation_id` — one receipt scan produces multiple events (`ReceiptScanned`, `PantryItemsAddedFromReceipt`, `BudgetSpendRecorded`). All share the same `correlation_id`.
 - `causation_id` — shows which event caused another. `PantryItemsAddedFromReceipt` is caused by `ReceiptItemsConfirmed`.
 - `reversal_of` — links a reversal or correction event to the event it reverses. Never overwrite the original.

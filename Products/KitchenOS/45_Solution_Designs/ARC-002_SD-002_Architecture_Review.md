@@ -99,3 +99,15 @@ N/A — no AI signals, recommendations, or ranking exist at this stage. Confirme
   3. Monitoring signals named above (smoke test, connection pool, migration job outcome) added to `Products/KitchenOS/90_Platform_Operations/OPS-001_Monitoring_Signals_Backlog.md` before production traffic.
   4. Lightweight security review of IAM/Secret Manager setup completed before production carries real user data (SD-002 Security Considerations).
   5. Solo-founder access-continuity gap (SD-002 Open Question #6) remains open by founder's choice — not a condition of this approval, but flagged as unresolved before production carries real user data.
+
+---
+
+## Amendment — 2026-12-30
+
+**Scope:** the "Correction found during this review" note (Domain Model Impact) and the Database Impact index line; outcome unchanged (Approved with conditions).
+
+A follow-up review found the original correction incomplete. SD-002's `domain_events` table still omitted three canonical envelope fields — `entity_type`, `entity_id`, `occurred_at` — left `learning_impact` nullable although the envelope marks only `causation_id` and `reversal_of` as nullable, and the household index, after its `WHERE` clause was dropped, duplicated the aggregate index. SD-002's Data Model has been corrected accordingly; condition 2 above now refers to *that* version of the schema. The earlier Database Impact line saying the household index is "partial … to be removed" is superseded: the index is now `(household_id, occurred_at)` and the entity index is `(entity_id, occurred_at)`.
+
+Also added to the bootstrap scope: `identity_sessions` (TA §37.A) alongside `identities`, both in a dedicated `identity` schema (ADR-009), delivered as Flyway V001–V003 (ADR-019). TA §37.A's inline `INDEX` clause on `identity_sessions` was not valid PostgreSQL and has been fixed in the TA. The Domain Model's envelope now defines `entity_type`/`entity_id` as the primary record the event is about (aggregate root or an entity inside it; the root remains the sole emitter).
+
+**Open follow-ups (not conditions of this approval):** (a) the Household Timeline's grouping and visibility contract — which event types appear in the Timeline and how events group into entries (`correlation_id` vs `HouseholdTimelineGroupCreated`) — is not yet specified and belongs to the Timeline read-model design; (b) Receipt is modelled as an entity inside the ShoppingTrip aggregate yet is processed independently of a trip (SD-001/ARC-001), an aggregate-boundary inconsistency that needs its own architecture review before the Domain Model changes.

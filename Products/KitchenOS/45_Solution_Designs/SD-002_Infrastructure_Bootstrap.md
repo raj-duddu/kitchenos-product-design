@@ -41,7 +41,7 @@ All rows below are **new provisioning**, not changes to existing infrastructure 
 | GCP Project & Billing | New — project creation, billing account linkage, IAM foundation |
 | Firebase Project (Identity Platform tier) | New — linked to the GCP project; Identity Platform upgrade per ADR-018 |
 | Compute (Cloud Run) | New — one service, skeleton NestJS container (health check only, no domain logic) |
-| Database (Cloud SQL / PostgreSQL) | New — instance + `kitchenos` database; empty except for the `domain_events` table skeleton (ADR-004) |
+| Database (Cloud SQL / PostgreSQL) | New — instance + `kitchenos` database; empty except for the `identity` schema (`identities`, `identity_sessions`) and the `domain_events` table skeleton (ADR-004) |
 | Cache (Memorystore / Redis) | New — instance for session records (§37.B.2) and future recommendation caching |
 | Object Storage (Cloud Storage) | New — bucket for receipt images/attachments, no lifecycle content yet |
 | Secrets (Secret Manager) | New — holds Firebase Admin SDK credentials, DB connection string, LLM API keys |
@@ -76,6 +76,16 @@ All rows below are **new provisioning**, not changes to existing infrastructure 
 -- `identities` below. Every row in `domain_events` carries a household_id
 -- without exception (Domain Model, Business Invariants: "An event without
 -- a household_id is a bug").
+--
+-- CORRECTED AGAIN (ARC-002 amendment): the first correction still omitted
+-- entity_type, entity_id, and occurred_at (Domain Model envelope), left
+-- learning_impact nullable, and produced two identical indexes. All fixed
+-- below. Column order follows the envelope; created_at is the one addition
+-- (storage timestamp — the envelope's occurred_at is explicitly "not when it
+-- was stored"). entity_type/entity_id follow the Domain Model's definition:
+-- the primary record the event is about (aggregate root or an entity inside
+-- it); the root remains the sole emitter. No CHECK constraints on the enum
+-- columns — the Domain Model owns those value sets and the app validates them.
 
 CREATE TABLE domain_events (
   event_id            UUID PRIMARY KEY,
@@ -86,27 +96,45 @@ CREATE TABLE domain_events (
   actor_type          VARCHAR(20) NOT NULL,    -- 'user' | 'system' | 'ai' | 'expert'
   actor_id            UUID NOT NULL,           -- person_id, system process id, or expert_profile_id
   source_type         VARCHAR(50) NOT NULL,    -- 'cook_mode' | 'receipt_scan' | 'manual' | 'ai_recommendation' | 'expert_plan'
+  entity_type         VARCHAR(100) NOT NULL,   -- primary record the event is about, e.g. 'pantry_item'
+  entity_id           UUID NOT NULL,           -- the affected entity
+  occurred_at         TIMESTAMPTZ NOT NULL,    -- when the event happened (not when it was stored)
   payload             JSONB NOT NULL,
   correlation_id      UUID NOT NULL,
   causation_id        UUID,                    -- nullable: the event_id that caused this event
   reversal_of         UUID,                     -- nullable: the event_id this event reverses or corrects
-  learning_impact     VARCHAR(50),              -- 'learning' | 'no_learning' | 'waste_signal' | 'correction_signal' | 'surplus_signal'
+  learning_impact     VARCHAR(50) NOT NULL,     -- 'learning' | 'no_learning' | 'waste_signal' | 'correction_signal' | 'surplus_signal'
   privacy_level       VARCHAR(20) NOT NULL,     -- 'household' | 'member_only' | 'expert_scoped'
-  created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now()   -- storage timestamp; not part of the envelope
 );
 
-CREATE INDEX idx_domain_events_aggregate ON domain_events (household_id, created_at);
-CREATE INDEX idx_domain_events_household ON domain_events (household_id, created_at);
+CREATE INDEX idx_domain_events_entity      ON domain_events (entity_id, occurred_at);
+CREATE INDEX idx_domain_events_household   ON domain_events (household_id, occurred_at);
 CREATE INDEX idx_domain_events_correlation ON domain_events (correlation_id);
 
--- identities table per TA §37.A Data Model (ADR-018) — the one piece of
--- "real" schema that legitimately belongs in bootstrap, since every other
--- table depends on identity_id existing as a foreign key target.
--- See TA §37.A for the full definition; not reproduced here to avoid a
--- second source of truth — copy it verbatim from TA at implementation time.
+-- identities and identity_sessions per TA §37.A Data Model (ADR-018) — the
+-- only "real" application schema that belongs in bootstrap, since every other
+-- table depends on identity_id existing as a foreign key target. Column
+-- definitions live in TA §37.A and are not reproduced here (second source of
+-- truth); the physical placement below is this SD's decision:
+--   * Both tables live in a dedicated `identity` Postgres schema, not the
+--     default schema — the Domain Model requires identities and persons to
+--     live in separate schemas (ADR-009; Domain Model, "identities and
+--     persons must live in separate schemas").
+--   * identity_sessions' partial index is created with a standalone
+--     CREATE INDEX ... WHERE revoked_at IS NULL — TA §37.A's inline INDEX
+--     inside CREATE TABLE is not valid PostgreSQL (fixed in the TA).
 ```
 
-**Migration tooling: resolved — see ADR-019 (SQL-First Database Migrations with Flyway).** The `domain_events` and `identities` tables above are the content of the first Flyway migration (`V001__*.sql`); see ADR-019 for the execution pipeline (dedicated migration job, never at application startup) and rollback strategy (expand-and-contract, no destructive `down` scripts).
+**Proposed migration layout (ADR-019).** Three versioned migrations, applied in order by the migration job. This is a proposed layout, not an applied history: nothing exists in any environment yet, so file names and numbering are finalised when the files are written and can change freely until the first apply to staging (Bootstrap Sequence step 12). From that first apply onward each applied migration is immutable — a mistake is fixed by a new migration, never an edit — so the DDL must be correct before step 12 runs. Test runs against throwaway Testcontainers databases do not count as applied history.
+
+| Migration | Content |
+|---|---|
+| `V001__create_identity_schema.sql` | `CREATE SCHEMA identity;` |
+| `V002__create_identities_and_sessions.sql` | `identity.identities` and `identity.identity_sessions` (TA §37.A columns) plus the partial index on `identity_sessions` |
+| `V003__create_domain_events.sql` | `domain_events` and its three indexes above |
+
+**Migration tooling: resolved — see ADR-019 (SQL-First Database Migrations with Flyway).** See ADR-019 for the execution pipeline (dedicated migration job, never at application startup) and rollback strategy (expand-and-contract, no destructive `down` scripts). One Testcontainers integration test accompanies V003: it asserts `domain_events`' column set equals the Domain Model's Standard Event Envelope fields (plus `created_at`), so envelope drift is caught by CI instead of by review.
 
 ### Modified tables
 
@@ -116,7 +144,7 @@ N/A — nothing exists yet to modify.
 
 | Layer | Affected? | Notes |
 |---|---|---|
-| Auth (identities) | Yes | `identities` table created per TA §37.A — the only application-layer table in scope for bootstrap, since every other layer depends on it existing |
+| Auth (identities) | Yes | `identities` and `identity_sessions` created per TA §37.A, in the separate `identity` schema — the only application-layer tables in scope for bootstrap, since every other layer depends on them existing |
 | Person | No | Deferred to whichever feature first needs it |
 | Domain (household, pantry, meals, etc.) | No | Deferred to feature work |
 | Intelligence (ai beliefs, confidence) | No | Deferred to feature work |
@@ -140,7 +168,7 @@ There are no application modules at this stage — the equivalent breakdown is b
 **Owner:** Founder (billing-tier decision) + Architect (SDK/config verification).
 
 ### Data Layer
-**Responsibility:** Cloud SQL (PostgreSQL) instance provisioning, Cloud SQL Proxy or PgBouncer connection pooling from day one (TA §37.6 explicitly calls this out — insert-heavy `domain_events` writes need it early, not retrofitted at scale), `kitchenos` database creation, `domain_events` + `identities` table bootstrap, Memorystore (Redis) instance for session records.
+**Responsibility:** Cloud SQL (PostgreSQL) instance provisioning, Cloud SQL Proxy or PgBouncer connection pooling from day one (TA §37.6 explicitly calls this out — insert-heavy `domain_events` writes need it early, not retrofitted at scale), `kitchenos` database creation, `identity` schema + `identities`/`identity_sessions` + `domain_events` table bootstrap (Flyway V001–V003), Memorystore (Redis) instance for session records.
 **Owner:** Architect / Tech Lead.
 
 ### Compute & Deploy
@@ -166,7 +194,7 @@ There are no application modules at this stage — the equivalent breakdown is b
 - **Source of truth:** `Products/KitchenOS/40_Technical_Architecture.md` §37.6 — this SD implements that section exactly; no deviations, additions, or new technology choices are introduced here.
 - **New infrastructure requiring an ADR:** none — every service provisioned here (Cloud Run, Cloud SQL, Memorystore, Cloud Storage, Secret Manager, Firebase/Identity Platform) is already covered by an Accepted ADR (ADR-001 through ADR-006, ADR-018). Per `Company/Governance/Architecture_Governance.md`, that means this work does not itself trigger a new ADR — it is pure execution of already-Accepted decisions.
 - **Environment topology (staging vs. production): resolved — separate GCP projects.** The Engineering Handbook's CI/CD pipeline (§42.5) requires a distinct staging deploy before production; neither TA §37.6 nor the Handbook specified whether staging and production share a GCP project or use fully separate ones. **Confirmed 2026-07-27:** two separate GCP projects, `kitchenos-staging` and `kitchenos-prod` — cleaner IAM/billing isolation, no risk of a staging migration touching production data, standard GCP practice. See Open Questions #2.
-- **Region:** `us-central1` (Iowa) for all regional resources (Cloud Run, Cloud SQL, Memorystore, Cloud Storage, Cloud Functions) — locked per Open Questions #1. Both staging and production projects use the same region; only the topology (separate projects vs. shared) remains open.
+- **Region:** `us-central1` (Iowa) for all regional resources (Cloud Run, Cloud SQL, Memorystore, Cloud Storage, Cloud Functions) — locked per Open Questions #1. Both staging and production projects use the same region; topology is separate projects (Open Questions #2, resolved).
 
 ---
 
@@ -206,8 +234,9 @@ There are no application modules at this stage — the equivalent breakdown is b
     entries ──────────────────────►│                                    key, DB conn string
                               │                                                    │
 12. Bootstrap database:                                                            │
-    domain_events + identities                                                     │
-    tables via Flyway V001                                                         │
+    identity schema, identities,                                                   │
+    identity_sessions, domain_events                                               │
+    via Flyway V001–V003                                                           │
     migration (this doc, Data                                                      │
     Model; ADR-019) ──────────────────────────────────────────────────────────────►│
                               │                                                    │
@@ -271,7 +300,7 @@ Not a full cost model — a directional check that this bootstrap doesn't silent
 - Firebase Authentication: free up to 50,000 MAU (ADR-018) — effectively free at bootstrap.
 - reCAPTCHA Enterprise: 10,000 free assessments/month (ADR-016) — effectively free at bootstrap, before any real traffic.
 - Cloud Run, Cloud SQL, Memorystore: all billed on a small always-on footprint at MVP-0 scale (TA §37.6 explicitly rejects Kubernetes/service meshes for this reason) — the actual dollar figures depend on instance tier choices not yet made; flag as a founder-level sizing decision at provisioning time, not a technology decision requiring a new ADR.
-- Two GCP projects (staging + prod, if that topology is chosen) roughly doubles the always-on Cloud SQL/Memorystore footprint versus a shared project — a real cost/isolation trade-off worth the founder's explicit sign-off, not just a default.
+- Two GCP projects (staging + prod — confirmed, Open Questions #2) roughly double the always-on Cloud SQL/Memorystore footprint versus a shared project — an accepted cost/isolation trade-off, signed off by the founder rather than left as a default.
 
 ---
 
@@ -337,7 +366,7 @@ Then Admin SDK verification succeeds and resolves to a newly created row
 |---|---|---|---|
 | 1 | GCP/Firebase region selection | Founder | **Resolved 2026-07-27 — `us-central1` (Iowa).** Rationale: cheapest GCP region tier at MVP-0 scale; the default fallback region for Cloud Functions, which matters directly for ADR-017's `beforeCreate` blocking function; balanced latency for a US-only MVP audience (Product Vision's example households and regional-pricing framing are US-based); 87% carbon-free energy. Accepted trade-off: this locks in US-only data residency, and the Cloud Storage/Firestore default-location setting is immutable once provisioned — revisit only as a deliberate future decision (e.g. international expansion), not a casual change. Not elevated to a standalone ADR — treated as a parameter within the already-Accepted ADR-002 (GCP), consistent with how instance-tier sizing is treated in Cost Shape above. |
 | 2 | Staging/production topology: separate GCP projects (this SD's recommendation) vs. shared project with separate databases. Neither TA §37.6 nor the Engineering Handbook specifies this. | Founder + Architect | **Resolved 2026-07-27 — two separate GCP projects, `kitchenos-staging` and `kitchenos-prod`.** Rationale: cleaner IAM/billing isolation, no risk of a staging migration touching production data, standard GCP practice; this SD's own recommendation, confirmed by founder. Not elevated to a standalone ADR — same treatment as Open Question #1 (region): a parameter within already-Accepted ADR-002, not a new architectural pattern. See Architecture Fit and Cost Shape (two-project topology roughly doubles the always-on Cloud SQL/Memorystore footprint — accepted trade-off for isolation). |
-| 3 | Database migration tooling (e.g., Prisma Migrate, TypeORM migrations, Flyway, or plain SQL scripts) — not specified anywhere in TA or the Engineering Handbook. Needed before the `domain_events`/`identities` bootstrap in this SD can actually run. | Tech Lead | **Resolved 2026-07-27 — Flyway, with immutable versioned SQL migrations.** Elevated to **ADR-019** (`Products/KitchenOS/60_Decision_Records/ADRs/ADR-019_SQL_First_Database_Migrations_With_Flyway.md`, status `proposed`, pending Tech Lead + founder review) rather than resolved inline, because migration tooling is a cross-cutting standard affecting every backend module, CI/CD, Testcontainers, and future products (Architecture Governance's "informal decision becomes a standard" ADR trigger) — unlike Open Questions #1/#2, which are parameters within an existing ADR. Resolving this also surfaced a real defect: the `domain_events` table drafted earlier in this SD did not match the Standard Event Envelope in `Products/KitchenOS/20_Domain_Model.md` (nullable `household_id`, missing fields, wrong `learning_impact` enum) — corrected in the Data Model section above; see ARC-002. |
+| 3 | Database migration tooling (e.g., Prisma Migrate, TypeORM migrations, Flyway, or plain SQL scripts) — not specified anywhere in TA or the Engineering Handbook. Needed before the `domain_events`/`identities` bootstrap in this SD can actually run. | Tech Lead | **Resolved 2026-07-27 — Flyway, with immutable versioned SQL migrations.** Elevated to **ADR-019** (`Products/KitchenOS/60_Decision_Records/ADRs/ADR-019_SQL_First_Database_Migrations_With_Flyway.md`, status `proposed`, pending Tech Lead + founder review) rather than resolved inline, because migration tooling is a cross-cutting standard affecting every backend module, CI/CD, Testcontainers, and future products (Architecture Governance's "informal decision becomes a standard" ADR trigger) — unlike Open Questions #1/#2, which are parameters within an existing ADR. Resolving this also surfaced a real defect: the `domain_events` table drafted earlier in this SD did not match the Standard Event Envelope in `Products/KitchenOS/20_Domain_Model.md` (nullable `household_id`, missing fields, wrong `learning_impact` enum) — corrected in the Data Model section above; see ARC-002. A later review found that first correction itself incomplete (missing `entity_type`, `entity_id`, `occurred_at`; nullable `learning_impact`; duplicate index) and fixed it — see ARC-002's amendment note. |
 | 4 | Should a formal `ARC-XXX` Architecture Review checklist (Stage 5 Part A) also be completed for this work, or does citing the already-Accepted foundational ADRs satisfy that gate? Precedent (ARC-001) was written for a feature (PRD-001); this is the first non-feature case. | Founder | **Resolved 2026-07-27 — yes.** Stage 5 Part A's gate criteria (`Process/Product_Development_Lifecycle.md`) list "Architecture Review Checklist completed" unconditionally, with no carve-out for non-feature infrastructure work — citing already-Accepted ADRs satisfies "When an ADR is Required," a separate question from whether the checklist artifact itself must exist. Completed as `Products/KitchenOS/45_Solution_Designs/ARC-002_SD-002_Architecture_Review.md` (most sections N/A by this SD's own scope; Infrastructure and Security sections substantive). Sets precedent for future non-feature infra SDs. |
 | 5 | CI/CD-to-GCP authentication: long-lived service account JSON key (simpler, weaker) vs. Workload Identity Federation (no long-lived key, GCP-recommended). Not yet decided. | Engineering | **Resolved 2026-07-27 — Workload Identity Federation.** No long-lived exportable key sitting in GitHub Secrets; Google's own recommended pattern for GitHub Actions (native support via `google-github-actions/auth`); matches this SD's existing Security Considerations language (no personal-account keys, least privilege); no legacy constraint pulls toward the simpler JSON-key option since this is a first-time setup. Not elevated to an ADR — an IAM configuration choice within already-Accepted ADR-002/CI-CD provisioning scope, not a new external dependency or cross-module pattern. |
 | 6 | Solo-founder GCP/Firebase account access continuity — no break-glass or succession plan exists anywhere in the repo. | Founder | Open — not blocking bootstrap, but worth resolving before production carries real user data. **Deferred by founder decision 2026-07-27:** left as an open question here rather than logged to the Risk Register for now. |
