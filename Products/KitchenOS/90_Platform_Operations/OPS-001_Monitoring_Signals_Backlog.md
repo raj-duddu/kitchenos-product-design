@@ -22,7 +22,9 @@ date: 2026
 
 | Date | Feature / PRD | Source Review | Signal | Notes | Status |
 |---|---|---|---|---|---|
-| — | — | — | — | No entries yet. | — |
+| 2026-12-30 | SD-002 Infrastructure Bootstrap | ARC-002 | Deploy smoke-test pass/fail | Health-check probe after each Cloud Run deploy; pipeline gate signal | Open |
+| 2026-12-30 | SD-002 Infrastructure Bootstrap | ARC-002 | Cloud SQL connection pool saturation | Insert-heavy `domain_events` writes depend on day-one pooling (TA §37.6); watch against instance connection limit | Open |
+| 2026-12-30 | SD-002 Infrastructure Bootstrap | ARC-002 | Migration job outcome and duration | Flyway Cloud Run Job success/failure and runtime per environment (ADR-019) | Open |
 
 Add a row per signal named during Stage 5 (one row per signal, not one row per review — a single Architecture Review may name several).
 

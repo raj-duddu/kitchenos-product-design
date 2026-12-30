@@ -515,6 +515,11 @@ receipts                           ← evidence of a shopping trip; not the trip
   total_amount      numeric, nullable
   currency          string, nullable
   status            string    "processing" | "confirmed" | "duplicate" | "rejected"
+  printed_store_name string, nullable  ← store name printed on the receipt, populated from extraction; distinct from shopping_trips.store_name (what the trip recorded)
+  receipt_date      date, nullable     ← printed receipt date, populated from extraction
+  extraction_hash   string, nullable   ← hash of normalized extracted line items; store+date+hash is the duplicate-detection match basis
+  photo_expires_at  timestamptz, nullable   ← photo auto-delete deadline; always visible to the user
+  photo_kept        boolean            ← per-receipt Keep pin exempts photo from auto-delete
 
 > Receipt is how KitchenOS learns what was purchased.
 > ShoppingTrip is what actually happened.

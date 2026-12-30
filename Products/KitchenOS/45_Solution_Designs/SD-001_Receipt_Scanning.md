@@ -6,7 +6,7 @@ status: draft
 owner: architect
 feature: PRD-001
 depends_on: [PRD-001, DOC-071, ADR-010, ADR-012, DOC-020, DOC-040, GDR-002, GOV-001]
-referenced_by: []
+referenced_by: [ARC-001]
 tags: [solution-design, receipt, document-understanding, pantry, budget, async, offline]
 date: 2026-07-11
 ---
@@ -71,21 +71,39 @@ All events use the Standard Event Envelope; one scan shares a `correlation_id` e
 ### New tables or columns
 
 ```sql
--- Verify against existing Receipt-context schema; PRD expects no new tables.
--- If proposal storage does not fit the existing receipt tables, add:
+-- Table creation ownership. No physical Receipt-context schema exists yet —
+-- the Domain Model is pseudo-schema. SD-002's bootstrap creates the
+-- identity schema and the household root (persons, households,
+-- household_memberships), so receipts' household_id FK resolves. This
+-- feature's migration CREATEs `receipts` outright (per the Domain Model,
+-- which now carries the columns below), plus the tables its event consumers
+-- write: pantry_items (pantry additions) and budgets/budget_entries (spend).
+-- receipts.shopping_trip_id carries NO foreign key yet: shopping_trips is
+-- created by the Shop feature and the column is never written until then;
+-- the constraint is added with that table.
+-- PRD expects no new tables beyond the context's own. If proposal storage
+-- does not fit the receipt tables, add:
 -- receipt_proposals(id, receipt_id, extraction_json, totals_check_status,
 --                   model_version, prompt_version, created_at)
 -- Decision recorded here at Tech Lead review (Architecture Review condition 2).
 
--- Duplicate detection support:
-CREATE INDEX idx_receipts_dedupe ON receipts (household_id, store_name, receipt_date, extraction_hash);
+-- Duplicate detection (PRD-001 BDD: "matches store, date, and extraction
+-- hash"). printed_store_name and receipt_date are the values printed on the
+-- receipt, populated from extraction at proposal time — distinct from
+-- shopping_trips.store_name, which records what the trip said. extraction_hash
+-- is computed over the normalized line-item set. All nullable until a
+-- proposal exists.
+CREATE INDEX idx_receipts_dedupe ON receipts (household_id, printed_store_name, receipt_date, extraction_hash);
 ```
 
 ### Modified tables
 
 ```sql
--- receipts: photo_expires_at TIMESTAMPTZ NULL, photo_kept BOOLEAN DEFAULT FALSE
--- (photo retention policy, PRD-001 OQ-3)
+-- N/A — nothing physical exists to modify. `receipts` itself is created by
+-- this feature's migration; its columns beyond the pre-feature Domain Model
+-- spec are printed_store_name, receipt_date, extraction_hash (dedupe) and
+-- photo_expires_at, photo_kept (retention, PRD-001 OQ-3), all now in the
+-- Domain Model receipts table.
 ```
 
 ### Four-layer impact check
@@ -127,6 +145,7 @@ CREATE INDEX idx_receipts_dedupe ON receipts (household_id, store_name, receipt_
     "quantity": {"value": 10, "unit": "oz", "confidence": 0.55},
     "price": {"value": 3.49, "confidence": 0.93},
     "item_type": "food | tax | deposit | fee | other",
+    "item_type_rationale": "why this classification — feeds the review explanation",
     "image_region": {"page": 1, "bbox": [x, y, w, h]}
   }],
   "totals_check": {"line_sum": 82.15, "reconciles": false, "gap": 5.28},
@@ -232,7 +251,7 @@ CREATE INDEX idx_receipts_dedupe ON receipts (household_id, store_name, receipt_
 | Method | Path | Purpose | Error cases |
 |---|---|---|---|
 | POST | /receipts | Upload capture; create extraction job | 400 invalid image, 401/403, 413 too large |
-| GET | /receipts/{id}/proposal | Fetch proposal for review | 401/403, 404, 425 not ready |
+| GET | /receipts/{id}/proposal | Fetch proposal for review | 401/403, 404 receipt missing, 409 proposal not ready |
 | POST | /receipts/{id}/confirm | Confirm reviewed items | 401/403, 404, 409 duplicate, 422 invalid edits |
 | POST | /receipts/{id}/undo | Undo within window | 401/403, 404, 410 window expired |
 | DELETE | /receipts/{id} | Delete receipt + image + proposal | 401/403, 404, 409 already confirmed (must undo first) |
@@ -254,7 +273,7 @@ Full request/response schemas to `80_API_Reference/` when that section is create
 | Test Type | What to Test | Tool |
 |---|---|---|
 | Unit | Totals reconciliation, duplicate hash, threshold classification, undo-window logic | Jest |
-| Integration | All five endpoints incl. 409/410/425 paths; event emission + causation chain | Supertest + Testcontainers |
+| Integration | All five endpoints incl. 404/409/410 paths; event emission + causation chain | Supertest + Testcontainers |
 | BDD | All 10 PRD-001 scenarios, incl. the ADR-010 no-confirmation scenario | As defined in PRD |
 | Widget | Review screen states: settled/needs-review, totals banner, edit sheet, undo countdown | flutter_test |
 | Golden | Review rows, pending/confirmed cards | golden_toolkit |
@@ -277,7 +296,7 @@ Then ReceiptConfirmationUndone, PantryReceiptAdditionsReversed and BudgetSpendRe
 
 Given an extraction job and a provider outage
 When retries are exhausted
-Then the receipt enters failed state, the user is notified with retake and
+Then the receipt enters `rejected` state, the user is notified with retake and
   manual-entry options, and no pantry or budget event exists for the receipt
 ```
 

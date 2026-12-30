@@ -41,7 +41,7 @@ All rows below are **new provisioning**, not changes to existing infrastructure 
 | GCP Project & Billing | New — project creation, billing account linkage, IAM foundation |
 | Firebase Project (Identity Platform tier) | New — linked to the GCP project; Identity Platform upgrade per ADR-018 |
 | Compute (Cloud Run) | New — one service, skeleton NestJS container (health check only, no domain logic) |
-| Database (Cloud SQL / PostgreSQL) | New — instance + `kitchenos` database; empty except for the `identity` schema (`identities`, `identity_sessions`) and the `domain_events` table skeleton (ADR-004) |
+| Database (Cloud SQL / PostgreSQL) | New — instance + `kitchenos` database; empty except for the `identity` schema (`identities`, `identity_sessions`), the household root (`persons`, `households`, `household_memberships`), and the `domain_events` table skeleton (ADR-004) |
 | Cache (Memorystore / Redis) | New — instance for session records (§37.B.2) and future recommendation caching |
 | Object Storage (Cloud Storage) | New — bucket for receipt images/attachments, no lifecycle content yet |
 | Secrets (Secret Manager) | New — holds Firebase Admin SDK credentials, DB connection string, LLM API keys |
@@ -92,7 +92,7 @@ CREATE TABLE domain_events (
   event_type          VARCHAR(255) NOT NULL,   -- PascalCase, e.g. "ItemConsumed"
   event_version       INTEGER NOT NULL DEFAULT 1,
   domain              VARCHAR(100) NOT NULL,   -- bounded context name, e.g. "pantry"
-  household_id        UUID NOT NULL,           -- always present, no exceptions
+  household_id        UUID NOT NULL REFERENCES households(id),  -- always present, no exceptions; FK declarable because V003 creates households first
   actor_type          VARCHAR(20) NOT NULL,    -- 'user' | 'system' | 'ai' | 'expert'
   actor_id            UUID NOT NULL,           -- person_id, system process id, or expert_profile_id
   source_type         VARCHAR(50) NOT NULL,    -- 'cook_mode' | 'receipt_scan' | 'manual' | 'ai_recommendation' | 'expert_plan'
@@ -112,29 +112,36 @@ CREATE INDEX idx_domain_events_entity      ON domain_events (entity_id, occurred
 CREATE INDEX idx_domain_events_household   ON domain_events (household_id, occurred_at);
 CREATE INDEX idx_domain_events_correlation ON domain_events (correlation_id);
 
--- identities and identity_sessions per TA §37.A Data Model (ADR-018) — the
--- only "real" application schema that belongs in bootstrap, since every other
--- table depends on identity_id existing as a foreign key target. Column
--- definitions live in TA §37.A and are not reproduced here (second source of
--- truth); the physical placement below is this SD's decision:
---   * Both tables live in a dedicated `identity` Postgres schema, not the
---     default schema — the Domain Model requires identities and persons to
+-- identities and identity_sessions per TA §37.A Data Model (ADR-018), plus
+-- the household root — persons, households, household_memberships (Domain
+-- Model). These are the only "real" application schema that belongs in
+-- bootstrap: every other table depends on identity_id and household_id
+-- existing as foreign-key targets, and the §37.A bootstrap endpoint writes
+-- the whole chain (identity → person → default household → admin membership)
+-- at first sign-up. Column definitions live in TA §37.A / the Domain Model
+-- and are not reproduced here; the physical placement is this SD's decision:
+--   * identities and identity_sessions live in a dedicated `identity`
+--     Postgres schema — the Domain Model requires identities and persons to
 --     live in separate schemas (ADR-009; Domain Model, "identities and
 --     persons must live in separate schemas").
+--   * persons, households, household_memberships live in the default schema
+--     alongside domain_events; persons.identity_id is a cross-schema FK to
+--     identity.identities.
 --   * identity_sessions' partial index is created with a standalone
 --     CREATE INDEX ... WHERE revoked_at IS NULL — TA §37.A's inline INDEX
 --     inside CREATE TABLE is not valid PostgreSQL (fixed in the TA).
 ```
 
-**Proposed migration layout (ADR-019).** Three versioned migrations, applied in order by the migration job. This is a proposed layout, not an applied history: nothing exists in any environment yet, so file names and numbering are finalised when the files are written and can change freely until the first apply to staging (Bootstrap Sequence step 12). From that first apply onward each applied migration is immutable — a mistake is fixed by a new migration, never an edit — so the DDL must be correct before step 12 runs. Test runs against throwaway Testcontainers databases do not count as applied history.
+**Proposed migration layout (ADR-019).** Four versioned migrations, applied in order by the migration job. This is a proposed layout, not an applied history: nothing exists in any environment yet, so file names and numbering are finalised when the files are written and can change freely until the first apply to staging (Bootstrap Sequence step 12). From that first apply onward each applied migration is immutable — a mistake is fixed by a new migration, never an edit — so the DDL must be correct before step 12 runs. Test runs against throwaway Testcontainers databases do not count as applied history.
 
 | Migration | Content |
 |---|---|
 | `V001__create_identity_schema.sql` | `CREATE SCHEMA identity;` |
 | `V002__create_identities_and_sessions.sql` | `identity.identities` and `identity.identity_sessions` (TA §37.A columns) plus the partial index on `identity_sessions` |
-| `V003__create_domain_events.sql` | `domain_events` and its three indexes above |
+| `V003__create_household_root.sql` | `persons`, `households`, `household_memberships` (Domain Model columns; default schema) — the root aggregate every domain table and every domain event keys off |
+| `V004__create_domain_events.sql` | `domain_events` and its three indexes above; `household_id` declared as FK to `households` (only possible because V003 precedes it) |
 
-**Migration tooling: resolved — see ADR-019 (SQL-First Database Migrations with Flyway).** See ADR-019 for the execution pipeline (dedicated migration job, never at application startup) and rollback strategy (expand-and-contract, no destructive `down` scripts). One Testcontainers integration test accompanies V003: it asserts `domain_events`' column set equals the Domain Model's Standard Event Envelope fields (plus `created_at`), so envelope drift is caught by CI instead of by review.
+**Migration tooling: resolved — see ADR-019 (SQL-First Database Migrations with Flyway).** See ADR-019 for the execution pipeline (dedicated migration job, never at application startup) and rollback strategy (expand-and-contract, no destructive `down` scripts). One Testcontainers integration test accompanies V004: it asserts `domain_events`' column set equals the Domain Model's Standard Event Envelope fields (plus `created_at`), so envelope drift is caught by CI instead of by review.
 
 ### Modified tables
 
@@ -145,8 +152,8 @@ N/A — nothing exists yet to modify.
 | Layer | Affected? | Notes |
 |---|---|---|
 | Auth (identities) | Yes | `identities` and `identity_sessions` created per TA §37.A, in the separate `identity` schema — the only application-layer tables in scope for bootstrap, since every other layer depends on them existing |
-| Person | No | Deferred to whichever feature first needs it |
-| Domain (household, pantry, meals, etc.) | No | Deferred to feature work |
+| Person | Yes | `persons` created — the identity→person bridge; every member and every `actor_id` resolves through it |
+| Domain (household, pantry, meals, etc.) | Partial | `households` + `household_memberships` created — Household is the root aggregate; every domain table and every domain event keys off `household_id`. All other domain tables deferred to feature work |
 | Intelligence (ai beliefs, confidence) | No | Deferred to feature work |
 
 > **Invariant check:** N/A at this stage — no intelligence-layer tables exist yet to risk a reversed dependency.
@@ -168,7 +175,7 @@ There are no application modules at this stage — the equivalent breakdown is b
 **Owner:** Founder (billing-tier decision) + Architect (SDK/config verification).
 
 ### Data Layer
-**Responsibility:** Cloud SQL (PostgreSQL) instance provisioning, Cloud SQL Proxy or PgBouncer connection pooling from day one (TA §37.6 explicitly calls this out — insert-heavy `domain_events` writes need it early, not retrofitted at scale), `kitchenos` database creation, `identity` schema + `identities`/`identity_sessions` + `domain_events` table bootstrap (Flyway V001–V003), Memorystore (Redis) instance for session records.
+**Responsibility:** Cloud SQL (PostgreSQL) instance provisioning, Cloud SQL Proxy or PgBouncer connection pooling from day one (TA §37.6 explicitly calls this out — insert-heavy `domain_events` writes need it early, not retrofitted at scale), `kitchenos` database creation, `identity` schema + `identities`/`identity_sessions` + household root (`persons`/`households`/`household_memberships`) + `domain_events` bootstrap (Flyway V001–V004), Memorystore (Redis) instance for session records.
 **Owner:** Architect / Tech Lead.
 
 ### Compute & Deploy
@@ -235,8 +242,10 @@ There are no application modules at this stage — the equivalent breakdown is b
                               │                                                    │
 12. Bootstrap database:                                                            │
     identity schema, identities,                                                   │
-    identity_sessions, domain_events                                               │
-    via Flyway V001–V003                                                           │
+    identity_sessions, household root                                              │
+    (persons, households,                                                          │
+    household_memberships),                                                        │
+    domain_events — Flyway V001–V004                                               │
     migration (this doc, Data                                                      │
     Model; ADR-019) ──────────────────────────────────────────────────────────────►│
                               │                                                    │
@@ -355,7 +364,9 @@ Given a test user signs up via Firebase Email/Password from a minimal
   client (or Firebase console)
 When the backend receives a request with that user's ID token
 Then Admin SDK verification succeeds and resolves to a newly created row
-  in the `identities` table
+  in the `identities` table — plus the `persons` bridge row, default
+  household, and admin `household_memberships` row the §37.A bootstrap
+  flow creates alongside it
 ```
 
 ---

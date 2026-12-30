@@ -111,3 +111,11 @@ A follow-up review found the original correction incomplete. SD-002's `domain_ev
 Also added to the bootstrap scope: `identity_sessions` (TA §37.A) alongside `identities`, both in a dedicated `identity` schema (ADR-009), delivered as Flyway V001–V003 (ADR-019). TA §37.A's inline `INDEX` clause on `identity_sessions` was not valid PostgreSQL and has been fixed in the TA. The Domain Model's envelope now defines `entity_type`/`entity_id` as the primary record the event is about (aggregate root or an entity inside it; the root remains the sole emitter).
 
 **Open follow-ups (not conditions of this approval):** (a) the Household Timeline's grouping and visibility contract — which event types appear in the Timeline and how events group into entries (`correlation_id` vs `HouseholdTimelineGroupCreated`) — is not yet specified and belongs to the Timeline read-model design; (b) Receipt is modelled as an entity inside the ShoppingTrip aggregate yet is processed independently of a trip (SD-001/ARC-001), an aggregate-boundary inconsistency that needs its own architecture review before the Domain Model changes.
+
+---
+
+## Amendment 2 — 2026-12-30 (bootstrap scope: household root)
+
+**Scope:** bootstrap scope and migration split; outcome unchanged (Approved with conditions).
+
+Founder decision: `households` is the root aggregate — every domain table and every `domain_events` row keys off `household_id` — so deferring it to a future auth SD would leave both current SDs building on schema that does not exist. Bootstrap scope now includes the household root: `persons`, `households`, `household_memberships`. This is the same "every other table depends on it" argument that put `identities` in bootstrap; `persons` rides along because the §37.A bootstrap endpoint writes identity → person → household → membership as one chain. Migration split becomes V001–V004: the household root moves ahead of `domain_events`, which lets `domain_events.household_id` carry a real FK to `households` — DB-level enforcement of the "an event without a household_id is a bug" invariant. `persons`/`households`/`household_memberships` live in the default schema — `identities` and `persons` must stay schema-separated (ADR-009). The bootstrap acceptance criterion now asserts the full chain (identities row + persons row + default household + admin membership), matching §37.A.

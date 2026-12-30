@@ -167,7 +167,7 @@ Endpoints introduced or modified. Full request/response/error schemas per endpoi
 
 ---
 
-## Module Responsibilities
+## File-Level Breakdown
 
 | Module / Layer | Responsibility |
 |---|---|

@@ -115,3 +115,15 @@ date: 2026
   3. PRD-001 Open Question 6 (per-line image regions vs. zoomable viewer floor) resolved in SD-001.
   4. Extraction evaluation set (≥50 receipts, GOV-001 Model Evaluation) assembled before Stage 8 exit.
   5. ADR-012 History updated to record the retention-policy amendment.
+
+---
+
+## Amendment — 2026-12-30
+
+**Scope:** Database Impact ("no new tables/columns", "Schema migration: none expected"); outcome unchanged (Approved with conditions).
+
+SD-001's duplicate-detection index referenced columns that did not exist on `receipts` — `store_name` lives on `shopping_trips`, `receipt_date` and `extraction_hash` lived nowhere. A further check surfaced a deeper error: no physical `receipts` table exists at all (the Domain Model is pseudo-schema; SD-002 bootstraps only the identity schema and `domain_events`), so SD-001's migration *creates* `receipts` — a real schema migration, superseding the "none expected" line above.
+
+Resolved by adding five columns to the Domain Model `receipts` table — `printed_store_name` (named to disambiguate from `shopping_trips.store_name`, which means something different), `receipt_date`, `extraction_hash` (the match basis PRD-001 names, populated from extraction at proposal time) plus `photo_expires_at`, `photo_kept` (retention policy, PRD-001 OQ-3) — carried in the feature's `CREATE TABLE receipts`, not later ALTERs (the table does not exist until this feature creates it). FK targets: `household_id → households.id` resolves via SD-002's bootstrap, which now creates the household root (founder decision — Household is the root aggregate; ARC-002, Amendment 2); `shopping_trip_id` deliberately carries no FK yet — `shopping_trips` is created by the Shop feature and the constraint lands with it, safe because the column is never written until then. This feature's migration also creates the tables its event consumers write — `pantry_items`, `budgets`, `budget_entries`. Still no new tables beyond the Domain Model's own spec; the `receipt_proposals` hook above remains the path if proposal storage does not fit.
+
+Two contract corrections in the same pass: `GET /receipts/{id}/proposal` returns 409 (not 425 — that code is for replayed TLS early-data, RFC 8470) when the proposal is not ready; and the extraction contract now carries `item_type_rationale` so this review's "classification with rationale" requirement (GOV-001 addendum) is actually satisfiable.

@@ -52,7 +52,7 @@ Product Design/
 │       ├── 60_Decision_Records/
 │       │   ├── ADRs/                ← ADR-001 – ADR-019
 │       │   ├── PDRs/                ← PDR-001 – PDR-012
-│       │   └── UXDRs/               ← (none yet)
+│       │   └── UXDRs/               ← UXDR-001, UXDR-002
 │       ├── 70_UX_Design_System/
 │       ├── 80_API_Reference/
 │       ├── 90_Platform_Operations/
