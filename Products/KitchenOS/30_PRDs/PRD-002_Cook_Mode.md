@@ -223,7 +223,7 @@ Then the events sync and server state converges without user action
 
 ## UX Notes
 
-The hands-free, interruption-tolerant Cook Mode interaction pattern is proposed as **UXDR-003** — full-screen guided execution with large targets, persistent timers, and screen-awake behaviour. It is expected to become the standard shape for any future guided, real-world "do it now" flow.
+The hands-free, interruption-tolerant Cook Mode interaction pattern will be proposed as its own UXDR at Stage 4 (number assigned when written) — full-screen guided execution with large targets, persistent timers, and screen-awake behaviour. It is expected to become the standard shape for any future guided, real-world "do it now" flow.
 
 ### Screen Flow
 

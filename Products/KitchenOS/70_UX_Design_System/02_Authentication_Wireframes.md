@@ -4,7 +4,7 @@ title: Authentication Flows — Signup, Login, Password Reset Wireframes
 type: ux-design
 status: active
 owner: design
-depends_on: [DOC-010, TA-037A, ADR-009, ADR-014, ADR-015, GDR-002]
+depends_on: [DOC-010, DOC-040, ADR-009, ADR-014, ADR-015, GDR-002]
 referenced_by: []
 tags: [ux, wireframes, authentication, signup, login, password-reset, onboarding, month-1]
 date: 2026
