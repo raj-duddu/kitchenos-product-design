@@ -5,7 +5,8 @@ type: adr
 status: accepted
 owner: architecture
 depends_on: [ADR-003, ADR-004, ADR-007, ADR-008]
-referenced_by: []
+referenced_by: [ADR-014, ADR-015]
+operating_principles: ["5. Earn Trust Through Transparency", "8. We Are Stewards, Not Owners"]
 tags: [privacy, identity, data-minimisation, security, gdpr, member-model, identity-isolation, pii]
 date: 2026
 ---
@@ -172,6 +173,16 @@ Rejected because:
 3. The `display_name` field on `household_members` is never included in AI prompts, domain event payloads, or data pipeline outputs.
 4. Any PR that adds an identity field (email, name, phone, address, exact age) to the intelligence schema must be rejected in code review.
 5. Height, weight, and medical conditions are only stored when an active goal of the relevant type exists for that member. They are deleted when the goal is removed.
+
+---
+
+## History
+
+| Date | Change | By | Evidence |
+|---|---|---|---|
+| 2026 | Accepted | Founders, Product Architect | pre-dates History enforcement |
+| 2026-07-21 | `referenced_by` gained ADR-014 and ADR-015; decision unchanged | @raj-duddu | commit 8b2109b |
+| 2026-12-31 | Backfilled `operating_principles` (retrospective citation: Principles 5 and 8 — `Company/Operating_Principles.md` names this record as their implementation) and this History section | @raj-duddu | PR # (add on merge) |
 
 ---
 

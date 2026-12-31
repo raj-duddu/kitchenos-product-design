@@ -23,7 +23,7 @@ date: 2026
 - Flutter.
 - SQLite with Drift.
 - Riverpod.
-- Firebase Authentication (Flutter SDK).
+- Firebase Authentication, upgraded to Identity Platform tier (required for blocking functions and App Check/reCAPTCHA Enterprise — ADR-018, ADR-016, ADR-017).
 - Firebase Cloud Messaging (push notifications).
 
 ### 42.2 Backend
@@ -89,6 +89,19 @@ The `domain_events` append-only table, materialized household state views, rever
 - **Business logic and domain services:** 80–90% minimum.
 - **Safety-critical paths (allergy rejection, unsafe recommendation block):** 100%. No exceptions.
 - **Controllers and UI glue code:** lower coverage is acceptable.
+
+### Production Quality Targets
+
+Engineering/operational health signals — distinct from the product-trust metrics owned by `Products/KitchenOS/10_Product_Vision.md` §10.2. Both targets below are *(provisional)*: first-pass numbers with no empirical baseline (no production traffic exists yet to measure against), meant to give monitoring something to instrument against rather than serve as accepted SLAs. Recalibrate with real production data and drop the marker once that happens.
+
+| Metric | Target |
+|---|---:|
+| Crash-free session rate *(provisional)* | 99.5%+ |
+| Recommendation generation latency *(provisional)* | Less than 3 seconds from data availability to displayed recommendation |
+
+Recommendation generation latency is a system-performance metric — how fast the AI produces output once data is available. It is distinct from "Time-to-first-accepted-recommendation" in the Product Vision Spin Metrics table (§51A), which measures product cold-start: how long a new household takes to reach its *first accepted* recommendation, a multi-day journey metric, not a latency metric. Don't conflate the two despite the similar names.
+
+Neither of these has a capture/monitoring pipeline defined yet — see `Products/KitchenOS/90_Platform_Operations/OPS-001_Monitoring_Signals_Backlog.md`. Once a feature's Architecture Review names the concrete signal source for either of these (e.g., which service emits recommendation-generation timing), add it there.
 
 ### KitchenOS-Specific Test Priorities
 
@@ -174,6 +187,9 @@ Build Flutter App
 Build Docker Image
         │
         ▼
+Run DB Migrations (Flyway, dedicated job — ADR-019)
+        │
+        ▼
 Deploy to Staging (Cloud Run)
         │
         ▼
@@ -183,12 +199,17 @@ Smoke Tests
 Manual Approval
         │
         ▼
+Run DB Migrations (Flyway, dedicated job — ADR-019)
+        │
+        ▼
 Production
 ```
 
 The Safety Regression gate must never be skipped, including for hotfixes.
 
 No code merges unless the full pipeline passes.
+
+Migrations never run at application startup (autoscaling would race concurrent Cloud Run instances against the same migration) — always as their own job, before the deploy step in each environment. See ADR-019 for the full migration strategy (versioned SQL, forward-only, expand-and-contract for zero-downtime changes). GitHub Actions authenticates to GCP via Workload Identity Federation, not a long-lived service account JSON key (`Products/KitchenOS/45_Solution_Designs/SD-002_Infrastructure_Bootstrap.md`, Open Question #5).
 
 ### What Not to Test
 

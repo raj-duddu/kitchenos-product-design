@@ -50,9 +50,9 @@ Product Design/
 │       ├── 45_Solution_Designs/
 │       ├── 50_Engineering_Handbook.md
 │       ├── 60_Decision_Records/
-│       │   ├── ADRs/                ← ADR-001 – ADR-011
-│       │   ├── PDRs/                ← PDR-001 – PDR-009
-│       │   └── UXDRs/               ← (none yet)
+│       │   ├── ADRs/                ← ADR-001 – ADR-019
+│       │   ├── PDRs/                ← PDR-001 – PDR-012
+│       │   └── UXDRs/               ← UXDR-001, UXDR-002
 │       ├── 70_UX_Design_System/
 │       ├── 80_API_Reference/
 │       ├── 90_Platform_Operations/
@@ -143,7 +143,7 @@ Product Design/
 | # | Document | File | Audience | Purpose | Status |
 |---|---|---|---|---|---|
 | 40 | Technical Architecture | `Products/KitchenOS/40_Technical_Architecture.md` | Architects, Senior Engineers | System-level architecture — HLD, services, patterns, principles | Active |
-| 45 | Solution Designs | `Products/KitchenOS/45_Solution_Designs/` | Engineers, Architects | Feature-level technical design — module responsibilities, sequence diagrams, data flows (LLD) | Planned |
+| 45 | Solution Designs | `Products/KitchenOS/45_Solution_Designs/` | Engineers, Architects | Feature-level technical design — module responsibilities, sequence diagrams, data flows (LLD, `SD-XXX`). Also holds completed Stage 5 Part A Architecture Review checklists (`ARC-XXX`) for the same feature. `SD-XXX` numbering is independent of PRD numbering — see `Process/Product_Development_Lifecycle.md`, Stage 5 Part B. | Active |
 | 60 | Decision Records | `Products/KitchenOS/60_Decision_Records/` | Everyone | ADRs, PDRs, UXDRs (GDRs live in `Company/Governance/GDRs/`) | Active |
 | 80 | API Reference | `Products/KitchenOS/80_API_Reference/` | Engineers, QA | How systems communicate | Planned |
 | 100 | Security | `Products/KitchenOS/100_Security/` | Engineering, Legal, Compliance | Auth, encryption, privacy, threat model, incident response | Planned |
@@ -160,7 +160,7 @@ Product Design/
 
 | # | Document | File | Audience | Purpose | Status |
 |---|---|---|---|---|---|
-| 90 | Platform Operations | `Products/KitchenOS/90_Platform_Operations/` | Engineering, DevOps | How the platform runs — infrastructure, monitoring, incident response, releases, disaster recovery | Planned |
+| 90 | Platform Operations | `Products/KitchenOS/90_Platform_Operations/` | Engineering, DevOps | How the platform runs — infrastructure, monitoring, incident response, releases, disaster recovery. The full living document is still Planned, but `OPS-001_Monitoring_Signals_Backlog.md` already exists in this folder as a running register — see Documentation Manifest below. | Planned (backlog register active) |
 | 95 | Customer & Expert Operations | `Products/KitchenOS/95_Customer_Expert_Operations/` | Ops, Support, Marketplace | Customer support, Expert onboarding and verification, consent audits, marketplace quality, SLAs | Planned |
 
 > **Future split — Operations:** As the company grows, Operations will split into **Customer Operations** (customer support, expert operations, trust & safety, disputes — scales with customers) and **Internal Operations** (finance, HR, procurement, compliance evidence — scales with company size). These are distinct concerns with different audiences and growth drivers. Do not create this split until the distinction becomes operational.
@@ -418,6 +418,7 @@ When creating new documentation, use this table to find the right home. **Never 
 | Architecture governance: when to write an ADR, approval rules, ADR lifecycle | Governance | `Company/Governance/Architecture_Governance.md` |
 | Product risk register, likelihood/impact/mitigation | Governance | `Company/Governance/Risk_Register.md` |
 | A production runbook or infrastructure config | Platform Operations | `Products/KitchenOS/90_Platform_Operations/` |
+| An operational signal (latency, error rate, queue depth, etc.) named during a Stage 5 Architecture Review, before Platform Operations exists as a full document | Monitoring Signals Backlog | `Products/KitchenOS/90_Platform_Operations/OPS-001_Monitoring_Signals_Backlog.md` — an ordinary governed document (`enforced_document_statuses` lifecycle), not a decision record; a running register, entries never deleted, only marked Implemented. Populated by `Templates/Architecture_Review_Checklist.md`'s Infrastructure Impact item. |
 | Customer support workflows, SLAs, Expert onboarding and verification | Customer & Expert Operations | `Products/KitchenOS/95_Customer_Expert_Operations/` |
 | Why a company-wide governance policy was decided | GDR | `Company/Governance/GDRs/GDR-XXX_Decision.md` |
 | Why a technology was chosen | ADR | `Products/KitchenOS/60_Decision_Records/ADRs/ADR-XXX_Decision.md` |
@@ -429,6 +430,7 @@ When creating new documentation, use this table to find the right home. **Never 
 | A cross-cutting architectural principle | Technical Architecture | `Products/KitchenOS/40_Technical_Architecture.md`, Section 37.9 |
 | A reusable architectural building block | Technical Architecture | `Products/KitchenOS/40_Technical_Architecture.md`, Section 37.10 |
 | How a specific feature is designed at module/class level | Solution Design | `Products/KitchenOS/45_Solution_Designs/SD-XXX_Feature.md` |
+| A completed Stage 5 Part A Architecture Review (impact assessment, gate outcome, conditions) for a PRD | Architecture Review | `Products/KitchenOS/45_Solution_Designs/ARC-XXX_PRD-XXX_Architecture_Review.md` — type: `architecture-review`; an ordinary governed document (`enforced_document_statuses` lifecycle), not a decision record. Records a point-in-time gate outcome — treat by convention as append-only (amend forward, don't silently rewrite an "Approved with conditions" outcome), the same discipline as decision records, even though it isn't CI-enforced as one. |
 | A process, stage gate, or lifecycle rule | Process | `Process/Product_Development_Lifecycle.md` |
 | A reusable checklist or document format | Templates | `Templates/` |
 

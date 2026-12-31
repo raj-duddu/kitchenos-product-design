@@ -43,7 +43,10 @@ Layer 2 — Person (domain schema)
   ├── id  (person_id)    ← used throughout domain, profile, meal session, and AI
   ├── identity_id        ← points up to identities; never read by AI or intelligence layer
   ├── age_group          adult | teen | child | infant
-  └── age_range          25-34 | 35-44 | etc. (optional, for nutrition estimation)
+  └── age_range          25-34 | 35-44 | etc. (optional, adult-only — see Domain Model
+                          Person invariants for the enforced age_group/age_range pairing;
+                          this is a business rule, not an implementation detail, so it is
+                          not restated here)
 
         ↓  person_id
 
@@ -206,17 +209,17 @@ The Domain Model defines *what exists* (Person, HouseholdMembership, role, permi
 
 Answers the question: *Is this person who they claim to be?*
 
-Implemented via Firebase Authentication. Supported sign-in methods:
+Implemented via Firebase Authentication (Identity Platform tier — see ADR-018), which owns credential storage, OAuth/social sign-in, and password-reset delivery. Supported sign-in methods:
 
 | Method | Status |
 |---|---|
 | Google Sign-In | MVP-0 |
 | Apple Sign-In | MVP-0 |
 | Email + Password | MVP-0 |
-| Passkeys | Post-MVP |
-| MFA | Post-MVP |
+| Passkeys | Post-MVP — **known gap:** Firebase has no native production passkey/WebAuthn support as of this writing (ADR-018 Consequences). Revisit the identity provider itself (not just add a workaround) if passkeys become a firm product requirement before Firebase ships this. |
+| MFA | Post-MVP — Firebase natively supports TOTP MFA; enabling it is largely configuration, not new backend work |
 
-Authentication is pure infrastructure. It knows nothing about households, pantry, or meal plans. It produces one output: a verified `identity_id`.
+Authentication is pure infrastructure. It knows nothing about households, pantry, or meal plans. It produces one output: a verified Firebase ID token, which our backend maps to our own internal `identity_id` (see §37.A Data Model — `identity_id` is our own UUID, not the Firebase UID directly, so this bridge point never has to change if the identity provider ever does).
 
 From that point on, `identity_id` is crossed to `person_id` once (at session resolution — see Section 23A) and does not travel further through the system.
 
@@ -281,9 +284,11 @@ Authorization is evaluated at the API layer on every request. It is never evalua
 
 ### Session Security
 
-- All API requests require a valid Firebase JWT.
-- JWTs are short-lived (1 hour). Refresh tokens are rotated on use.
-- `household_id` and `person_id` in request context are resolved server-side from the JWT — never trusted from client payload.
+**Per ADR-018, session security is layered, not a single check:** Firebase's ID token proves *who this is*; our own session-policy record proves *this session is still one we currently recognize*. Both are checked on every request — see §37.B for the full technical specification.
+
+- All API requests require a valid Firebase ID token (short-lived, 1 hour, silently refreshed by Firebase's SDK — this part is Firebase's mechanism, not ours).
+- In addition, our Auth Middleware checks our own Redis session record (keyed by Firebase UID + device) on every request, to enforce single-session-per-identity and the 30-day absolute session ceiling — neither of which Firebase tracks natively (ADR-014). A revoked Redis record fails the request even if the Firebase ID token itself is still technically valid; this is what makes "Sign Out All Devices" and forced cross-device logout take effect immediately rather than waiting up to an hour for the old token to expire.
+- `household_id` and `person_id` in request context are resolved server-side from the verified identity — never trusted from client payload.
 - Cross-household access attempts (a person attempting to read another household they are not a member of) are rejected at the authorization layer before any query executes.
 
 ---
@@ -1650,7 +1655,7 @@ GitHub
 | Cache | Memorystore (Redis) | Home screen state, AI recommendations, pantry summary. |
 | Object Storage | Cloud Storage | Receipt images, attachments. Metadata stored in Postgres. |
 | Document Understanding | Multimodal LLM via AI Provider Abstraction | Structured receipt extraction with per-field confidence; model choice per AI Governance Model Evaluation (ADR-012). |
-| Authentication | Firebase Authentication | Email, Google, Apple Sign-In. Native Flutter SDK. |
+| Authentication | Firebase Authentication (Identity Platform tier) | Email, Google, Apple Sign-In. Native Flutter SDK. Identity Platform upgrade required for blocking functions (ADR-017) and App Check/reCAPTCHA Enterprise (ADR-016) — see ADR-018. |
 | Push Notifications | Firebase Cloud Messaging | Android and iOS notifications from a single API. |
 | Secrets | Secret Manager | API keys and credentials. Never hardcoded. |
 | CI/CD | GitHub Actions + Cloud Build | Automated builds, tests, and deployments. |
@@ -1837,7 +1842,858 @@ These building blocks are not separate deployable services in MVP-0. They are we
 
 ---
 
+## 37.A Authentication Layer
 
+### Overview
+
+**Per ADR-018: Firebase Authentication (Identity Platform) owns credential storage and identity verification. Our own backend owns session policy and authorization on top of it.** This section describes both halves and where the line between them sits — it does not describe a self-built credential system.
+
+Authentication is a foundation service that gates access to the domain. It operates in a separate schema from household data per ADR-009 (Privacy by Design) and is not part of the domain event log — it is an application-layer concern that precedes domain operations.
+
+**Key design principle, unchanged by ADR-018:** Identity is never mixed with household domain data. Our own `identities` table (a thin bridge record — Firebase UID, mirrored email, timestamps; no password material at all) and the `household_members`/`persons` schema (person_id, household_id, member type, goals, allergies) are physically separated. The only bridge is `identity_id` (our own internal UUID, not the Firebase UID directly — see Data Model below for why), and it is never traversed by domain logic, AI, or the Collective Intelligence pipeline.
+
+### MVP-0 Authentication Design
+
+**Signup Method:**
+- Email/password registration, handled entirely by the Firebase Client SDK — our backend never receives or stores a raw password. Firebase performs the password hashing (a project-specific scrypt variant) and owns that credential record.
+- Social authentication via Google/Apple Sign-In, also via the Firebase Client SDK.
+- Single email per identity — enforced natively by Firebase for the email/password provider.
+- After Firebase confirms account creation, the client calls our own `POST /api/v1/auth/session/bootstrap` (see API Contracts below) so our backend can create the corresponding `identities` row, resolve/create the default Household + HouseholdMembership (per Domain Model Household invariants), and establish our own session-policy record (§37.B.2).
+
+**Password Policy:**
+- Minimum 8 characters; no maximum below 64; no forced complexity rules — passphrases are explicitly welcome, per NIST SP 800-63B guidance. Configured as Firebase's password policy setting (Identity Platform password policy config), not enforced by our own code, since Firebase is what actually accepts or rejects the password at signup.
+- **Breached-password check (ADR-017, Accepted):** enforced via an Identity Platform `beforeCreate` blocking function at signup, and via a backend-mediated flow at password-reset confirm (see Password Reset below) — both call the Pwned Passwords k-anonymity range API server-side. Full mechanism in ADR-017.
+- **Known gap, accepted for MVP-0:** NIST SP 800-63-4 (final, published July 2025) requires a 15-character minimum for single-factor passwords; 8 characters is permitted only when paired with another factor (MFA). Per "Deferred to MVP-1+" below, MFA is not present in MVP-0, so passwords here are genuinely single-factor. The 8-character minimum plus the breached-password check is judged sufficient for MVP-0's threat model (household data, no payment methods) but does not meet the current final NIST recommendation for single-factor secrets. Revisit when MFA ships (MVP-1 — natively supported by Firebase as TOTP MFA, largely a config/UI change per ADR-018) or when financial/payment features are added, whichever comes first — do not let this drift unreviewed.
+
+**Session Management:**
+- Full email/password (or social) re-login is NOT required on every app restart.
+- Firebase's Client SDK issues a 1-hour ID token and silently refreshes it in the background using Firebase's own SDK-managed refresh token — this part is entirely Firebase's mechanism, not ours.
+- **Layered on top, and still ours (ADR-014, amended by ADR-018 to reflect the Firebase substrate, decision unchanged):** a 30-day absolute ceiling on how long a session may resume without full re-login, and a biometric/PIN gate before any household data is shown after backgrounding or cold start. Firebase's refresh token has no fixed expiry by default — the 30-day ceiling is enforced by our own backend checking `identity_sessions.session_created_at` (see Data Model), not by anything Firebase does automatically. Full model in §37.B.
+- Full re-login is required when: our 30-day ceiling is reached, the user explicitly logged out, or the session was revoked (e.g., "Sign Out All Devices") — see §37.B.5, now implemented via Firebase Admin SDK revocation plus our own Redis session record.
+- On logout, our session record is revoked, Firebase's refresh tokens for this identity are revoked via Admin SDK, and the local encrypted cache is wiped — no residual session (see §37.B.5).
+
+**Multi-Device Policy:**
+- Only one active session per identity at a time, across all devices — this is our own policy (ADR-014), not a Firebase feature.
+- New login on Device B immediately invalidates Device A's session: our backend calls Firebase Admin SDK's refresh-token revocation for that identity, and marks our own Redis session record for Device A as revoked — the combination gives both "no new ID tokens can be minted for A" (Firebase-side) and "the next request from A fails our own session check immediately" (our side, faster than waiting for A's already-issued 1-hour ID token to expire naturally).
+- Device A is notified on next connectivity: "You've been logged out on another device."
+- Rationale unchanged from ADR-014: household data is sensitive; single-session model reduces breach surface per GDR-002 §7 and keeps account control unambiguous per Principle 8.
+
+**Password Reset:**
+- Initiated via Firebase's `sendPasswordResetEmail` — Firebase generates the reset link and delivers the email itself; we do not generate or store a reset token (this replaces the earlier self-issued `password_reset_token_hash` design, which no longer applies now that Firebase owns this flow).
+- **Confirm step is backend-mediated, not a direct client-to-Firebase call (ADR-017):** the client submits the new password to our own `POST /api/v1/auth/password-reset/confirm`, which verifies Firebase's reset code, runs the breached-password check, and only then completes the password change via Firebase Admin SDK. This is the one place ADR-017 requires extra plumbing specifically to keep the breach check server-side, since Identity Platform has no `beforeSignIn`-equivalent trigger for password resets.
+- No security questions, no SMS, no backup codes in MVP-0. Rationale: Simplicity per Principle 9.
+- **Session handling after reset:** unchanged in outcome from the original design — completing a reset does not auto-authenticate the device (DOC-072 Screen 3.4 redirects to Sign In). Resuming access requires a fresh Firebase sign-in, which — per §37.B.6's single-active-session policy — immediately invalidates any other session for this identity. A stolen session is killed the moment the legitimate user logs back in with the new password; no separate revoke-on-reset call is needed.
+
+**Account Recovery:**
+- Email-based account recovery via Firebase.
+- User confirms identity via email link before sensitive operations.
+- 2FA (Firebase natively supports TOTP MFA — enabling it in MVP-1 is largely configuration, not new backend infrastructure), backup codes, and phone-based recovery remain deferred to MVP-1.
+- Rationale: Collect only what we need per GDR-002 §1.
+
+### Offline Behavior: Logged In vs. Logged Out
+
+**These are two distinct states with different access levels — they must not be conflated.**
+
+**While logged in, offline (normal operation):** Full read access to cached household data (pantry, meal plans, shopping lists, budget, timeline). Edits are queued locally by the Sync Engine and applied on reconnect. Access to the cache is gated by the biometric/PIN re-authentication timeout (TA §37.B.3), not by network connectivity.
+
+**After explicit logout:** No access to household data, cached or otherwise. Logout is a deliberate security action — it invalidates the session server-side and clears the local encrypted cache (TA §37.B.4, §37.B.5). The user sees only the Sign In screen until they re-authenticate. There is no read-only mode after logout.
+
+**Rationale:** An earlier version of this spec permitted read-only cached access after logout. That was superseded — allowing any access after an explicit "Sign Out" weakens the meaning of sign-out and creates a data-leak risk if the device changes hands. See DOC-072 (Authentication Wireframes), "Offline vs. Logged Out" section, for the UX rationale, and GDR-002 §7 (Breach Containment) for the security basis.
+
+**Implementation:**
+```text
+User Login (via Firebase Client SDK)
+  ↓
+Firebase ID token + SDK-managed refresh token issued → stored in secure device storage by the Firebase SDK
+  ↓
+Client calls our own session/bootstrap endpoint → our Redis session record created (§37.B.2)
+  ↓
+Offline, still logged in: cached reads always available; biometric/PIN gate applies per §37.B.3
+  ↓
+User Logout (explicit)
+  ↓
+Our session record revoked; Firebase refresh tokens for this identity revoked via Admin SDK
+  ↓
+Local encrypted cache wiped
+  ↓
+Sign In screen shown; no data accessible until re-authentication
+```
+
+### Data Model (Identity Schema)
+
+**Per ADR-018, this table no longer stores credentials — Firebase owns the password hash, reset tokens, and OAuth provider data entirely. Our `identities` table is a thin bridge record**, mapping Firebase's identity to our own internal `identity_id` (kept as our own UUID, not the Firebase UID directly, so `persons.identity_id` in the Domain Model never has to change based on which provider issues credentials — see ADR-018 Decision).
+
+```sql
+CREATE TABLE identities (
+  id UUID PRIMARY KEY,  -- our own internal identity_id; the sole bridge referenced by
+                         -- persons.identity_id (ADR-009, ADR-011) — never a Firebase UID
+                         -- directly, so the domain layer's identity_id contract is stable
+                         -- regardless of auth provider
+  firebase_uid VARCHAR(128) UNIQUE NOT NULL,  -- Firebase's opaque UID; the only place this
+                                               -- value is stored outside Firebase itself
+  email VARCHAR(255) UNIQUE NOT NULL,  -- mirrored from Firebase for query convenience;
+                                        -- Firebase remains the source of truth
+  auth_provider VARCHAR(50) NOT NULL,  -- 'email' | 'google' | 'apple' — mirrored from
+                                        -- Firebase's provider data
+  email_verified BOOLEAN DEFAULT false,  -- mirrored from Firebase; refreshed on token verification
+  email_verified_at TIMESTAMPTZ,
+  last_login_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  
+  CONSTRAINT valid_email CHECK (email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}$')
+);
+
+CREATE TABLE identity_sessions (
+  id UUID PRIMARY KEY,
+  identity_id UUID NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+  device_id VARCHAR(255),  -- device fingerprint
+  session_created_at TIMESTAMPTZ NOT NULL,  -- when this session began; used to enforce the
+                                             -- 30-day absolute ceiling (ADR-014) ourselves,
+                                             -- since Firebase's refresh token has no fixed
+                                             -- expiry by default
+  last_activity_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ,  -- set when this session is superseded or explicitly ended
+  created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX idx_identity_active ON identity_sessions (identity_id, revoked_at) WHERE revoked_at IS NULL;
+-- (Index created separately: an inline INDEX clause inside CREATE TABLE is MySQL
+--  syntax, not valid PostgreSQL. Both tables are created in the dedicated `identity`
+--  schema per SD-002 / ADR-009.)
+```
+
+**No token hash is stored here.** Under the earlier self-issued-JWT design this table stored a hash of the refresh token to verify against; under Firebase, token validity is proven cryptographically (signature verification against Google's public keys, or Admin SDK `verifyIdToken`), not by comparing against a value we stored. This table is now purely a durable, queryable audit record (history, support, security review) — no household information, no PII beyond email. Live session state used for request-time validation lives in Redis, keyed as described in TA §37.B.2 — Redis is the source of truth for "is this session currently valid," while this table is the historical log.
+
+**Password reset:** No token is generated or stored by us at all — Firebase's `sendPasswordResetEmail` generates and delivers the reset link. Our backend's role is limited to the confirm step (verifying Firebase's reset code, running the breached-password check, then completing the change via Admin SDK) per ADR-017 — there is no `password_reset_token_hash` column to protect because we never hold that secret in the first place.
+
+### API Contracts (Summary)
+
+| Endpoint | Method | Purpose | Auth Required |
+|---|---|---|---|
+| *(none — client calls Firebase Client SDK directly)* | — | Signup, login, social sign-in | No |
+| `/api/v1/auth/session/bootstrap` | POST | First call after Firebase sign-in: creates/updates our `identities` row, resolves household context, establishes our Redis session record | Yes (Firebase ID token) |
+| `/api/v1/auth/revoke` | POST | End session on current device (logout) — revokes our Redis record and the Firebase refresh token via Admin SDK | Yes |
+| `/api/v1/auth/revoke-all` | POST | End all sessions for this identity ("Sign Out All Devices") | Yes |
+| `/api/v1/auth/password-reset/confirm` | POST | Backend-mediated reset confirm — verifies Firebase reset code, runs breach check, completes change via Admin SDK (ADR-017) | No (Firebase reset code in body) |
+| `/api/v1/auth/session/validate` | GET | Check session validity against our Redis record | Yes |
+
+Note what's *not* here: `signup`, `login`, `refresh`, and `password-reset/request` are gone — those are now direct Firebase Client SDK calls (`createUserWithEmailAndPassword`, `signInWithEmailAndPassword`, automatic token refresh, `sendPasswordResetEmail`) that never touch our backend.
+
+**Full API specification is in `Products/KitchenOS/80_API_Reference/`** (deferred to Stage 5–6).
+
+### Security Considerations for Implementation
+
+1. **Password hashing:** Owned by Firebase (project-specific scrypt variant) — not our code, not our responsibility to implement or audit directly. Configure the Identity Platform password policy to require the 8-character minimum (see Password Policy above).
+2. **Breached-password check:** Enforced at signup (Identity Platform `beforeCreate` blocking function) and at password-reset confirm (our backend-mediated flow) via the Pwned Passwords k-anonymity API. Full mechanism in ADR-017.
+3. **Email verification:** Verify email (via Firebase) before allowing household access.
+4. **Rate limiting and abuse prevention:** Concrete per-endpoint policy for our own remaining endpoints (all limiter state lives in Redis — short-TTL keys, e.g. `ratelimit:bootstrap:{identity_id}` — consistent with session state per §37.B.2, not Postgres). Firebase independently rate-limits its own signup/sign-in endpoints per its documented quotas — the policy below covers only what our backend fronts:
+   - Firebase-side sign-in attempts: gated by Firebase App Check + reCAPTCHA Enterprise once an identity exceeds 5 failed attempts in a 15-minute window, **not** a hard account lockout — same reasoning as before (a hard per-account lockout lets an attacker who only knows a victim's email deny them access by submitting wrong passwords repeatedly). Full mechanism in ADR-016.
+   - `POST /api/v1/auth/password-reset/confirm`: max 5 attempts per reset code per 15 minutes. Defense in depth — Firebase's reset code already has strong entropy, but a submitting-endpoint limit costs nothing and catches guessing scripts early.
+   - `POST /api/v1/auth/session/bootstrap`: max 10 calls per identity per hour — this endpoint should only be called once per real sign-in; a spike indicates a client bug or abuse, not legitimate traffic.
+   - **Escalation:** an IP that triggers rate limits repeatedly (e.g., 3 separate limit triggers within 24h) is temporarily blocked at the edge/WAF for 1 hour, independent of which endpoint or identity was targeted. All triggers are written to the audit log (item 7 below) so repeated patterns are visible to security review, not just silently rate-limited.
+5. **HTTPS only:** All auth endpoints require HTTPS; no exceptions.
+6. **Secure cookie flags:** If using cookies, set Secure + HttpOnly + SameSite=Strict.
+7. **CORS:** Restrict to trusted domains only; no wildcard origins.
+8. **Audit logging:** Log all authentication events (bootstrap, logout, reset, rate-limit triggers) for security monitoring.
+
+### Integration with Domain Layer
+
+**Authentication is a gateway, not a domain concern:**
+
+```text
+HTTP Request
+  ↓
+Auth Middleware
+  → Verify Firebase ID token (signature, expiry)
+  → Resolve firebase_uid → our internal identity_id (identities table)
+  → Check our Redis session record (single-session + 30-day ceiling, ADR-014)
+  → (If either check fails, return 401)
+  ↓
+Request Handler (identity_id now available)
+  ↓
+Domain Service (never receives email or password; only receives identity_id and household_id)
+```
+
+**The domain layer never sees:**
+- Email addresses
+- Password hashes
+- Auth provider details
+- Session tokens
+
+**The domain layer only receives:**
+- `identity_id` (to trace actions to an identity)
+- `household_id` (to scope all operations)
+- `person_id` (household member record)
+
+This separation is non-negotiable per ADR-009 (Privacy by Design) and ensures a breach of authentication does not expose domain data, and vice versa.
+
+### Deferred to MVP-1+
+
+- Two-factor authentication (2FA) — **now largely a configuration change, not new backend infrastructure:** Firebase natively supports TOTP MFA (ADR-018).
+- Backup codes / account recovery codes
+- Phone-based password reset
+- Passwordless authentication (WebAuthn/FIDO2) — **known current gap:** Firebase has no native production passkey support as of this writing (ADR-018 Consequences); would require manual WebAuthn integration against Identity Platform's lower-level tooling, or revisiting the identity provider itself, if this becomes a firm requirement before Firebase ships it.
+- Session analytics and security dashboards
+- IP-based login anomaly detection
+- Device trust management
+
+These are security enhancements that add friction to signup/login; MVP-0 prioritizes simplicity per Principle 9 while maintaining baseline security.
+
+### Related Documents
+
+- ADR-009: Privacy by Design — Identity Isolation
+- ADR-014: Session Continuity Model — Single Active Session, Biometric-Gated Resume (amended by ADR-018)
+- ADR-015: Offline Cache Encryption Strategy — Hardware-Backed Keys via Secure Enclave / Android Keystore
+- ADR-016: Firebase App Check + reCAPTCHA Enterprise for Login Rate Limiting
+- ADR-017: Breached-Password Check via Identity Platform Blocking Functions
+- ADR-018: Firebase Authentication for Credential Storage, with a Custom Session Policy Layer on Top
+- GDR-002: Privacy by Design — Principles 1, 2, 5, 7
+- `Products/KitchenOS/70_UX_Design_System/02_Authentication_Wireframes.md` — UX flows and screens
+- `Products/KitchenOS/100_Security/` — Detailed security requirements (post-MVP-0)
+
+---
+
+## 37.B Session Management and Offline Cache Protection
+
+**Scope:** Firebase ID token verification, our own session-policy layer (single-session enforcement, biometric re-authentication, absolute session ceiling), offline cache encryption, session revocation, and multi-device session handling.
+
+**Dependencies:** TA §37.A (Authentication Layer), ADR-009 (Identity Isolation), ADR-014 (Session Continuity Model, amended by ADR-018), ADR-015 (Offline Cache Encryption Strategy), ADR-018 (Firebase Authentication with Custom Session Policy Layer), GDR-002 §7 (Breach Containment).
+
+**Per ADR-018, this section describes two things layered together, not one system:** Firebase issues and auto-refreshes the base identity token (Firebase's mechanism, described briefly where relevant); our own Redis session record enforces everything Firebase has no opinion on — single-session-per-identity, the 30-day absolute ceiling, and the biometric-gated resume window (our mechanism, described in full).
+
+---
+
+### Overview: Session Lifecycle
+
+A KitchenOS user session spans three states:
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│                   SESSION LIFECYCLE                          │
+├──────────────────────────────────────────────────────────────┤
+│                                                              │
+│  LOGIN                                                       │
+│  (Firebase Client SDK — TA §37.A)                            │
+│  Email + Password, Google, or Apple verified by Firebase     │
+│       ↓                                                       │
+│  ┌─────────────────────────────────────────────────────┐    │
+│  │ SESSION CREATED                                      │    │
+│  │ • Firebase ID token (1 hr expiry, SDK auto-refreshed)│    │
+│  │ • Firebase refresh token (SDK-managed, no fixed      │    │
+│  │   expiry by default — held in secure device storage  │    │
+│  │   by the Firebase SDK itself)                        │    │
+│  │ • Client calls our session/bootstrap endpoint         │    │
+│  │ • Our Redis session record created (ttl: 30 days —    │    │
+│  │   OUR ceiling, tracked independently of Firebase)     │    │
+│  │ • device_id registered in our session metadata        │    │
+│  │ • Sync Engine cache: SQLite on device                 │    │
+│  └─────────────────────────────────────────────────────┘    │
+│       ↓                                                       │
+│  ACTIVE SESSION                                              │
+│  • Firebase ID token used for API calls, presented as        │
+│    Authorization: Bearer {firebase_id_token}                 │
+│  • Firebase SDK silently refreshes the ID token in the       │
+│    background — no code of ours drives this (§37.B.7)        │
+│  • Our Auth Middleware additionally checks the Redis         │
+│    session record on every request (§37.B.8)                 │
+│  • Offline: Sync Engine queues mutations locally             │
+│       ↓                                                       │
+│  BIOMETRIC RE-AUTH REQUIRED (§37.B.3) when:                  │
+│  • App backgrounded > 15 min, OR                             │
+│  • App process was killed and relaunched (cold start —       │
+│    always treated as expired, regardless of elapsed time)   │
+│  • On success: biometric_auth_at reset, resume with          │
+│    existing/refreshed Firebase token — no full re-login      │
+│    needed                                                     │
+│  • On failure, or our Redis session expired/revoked: Sign    │
+│    In screen (full re-login required)                        │
+│       ↓                                                       │
+│  LOGOUT (TA §37.A, Screen 4) — explicit user action           │
+│  • Our Redis session record deleted                          │
+│  • Firebase refresh tokens for this identity revoked via     │
+│    Admin SDK (POST /api/v1/auth/revoke)                      │
+│  • Local SQLite cache wiped                                  │
+│  • User returned to Sign In screen                            │
+│                                                              │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**Note:** The session does not have a fixed "app restart kills it" rule. What kills a session is: explicit logout, "Sign Out All Devices," a new login elsewhere (§37.B.6), our own 30-day session ceiling being reached (§37.B.10), or Firebase-side refresh-token-reuse/anomaly detection. App restart alone only triggers a biometric/PIN re-check, not a session end.
+
+---
+
+### 37.B.1 Token Specification
+
+**Per ADR-018, we no longer mint our own JWTs.** Firebase issues and cryptographically signs the ID token; our backend verifies it (signature + expiry, via Firebase Admin SDK or cached JWKS) rather than issuing its own. What we do own is the session-policy record layered on top.
+
+**Firebase ID Token (Short-Lived — Firebase's mechanism)**
+
+```json
+{
+  "iss": "https://securetoken.google.com/kitchenos-prod",
+  "aud": "kitchenos-prod",
+  "sub": "firebase-uid",
+  "auth_time": 1234567890,
+  "iat": 1234567890,
+  "exp": 1234567890,
+  "email": "user@example.com",
+  "email_verified": true,
+  "firebase": { "sign_in_provider": "password" }
+}
+```
+
+**Spec:**
+- **Expiry:** 1 hour, set by Firebase — not configurable per-project below Firebase's own minimum.
+- **Encoding:** RS256, signed by Firebase's rotating keys; verified against Google's published JWKS (cached, not fetched per-request).
+- **Rotation:** Handled entirely by the Firebase Client SDK in the background — no custom refresh-scheduling code needed on our side (contrast with the old 13-minute custom refresh task, now removed; see §37.B.7).
+- **What we do with it:** on every request, our Auth Middleware verifies the token, extracts `sub` (the Firebase UID), and resolves it to our own internal `identity_id` via the `identities` table (§37.A Data Model) — `identity_id`, not the Firebase UID, is what flows into the domain layer, unchanged from before.
+
+---
+
+**Our Session Record (Long-Lived — our mechanism, in Redis)**
+
+This replaces the self-issued refresh-token JWT from the earlier design. There is no token here for the client to hold — Firebase's own SDK-managed refresh token already does the "resume without re-login" job; our record exists purely to let our backend enforce policies Firebase doesn't have:
+
+```json
+{
+  "session_id": "uuid",
+  "identity_id": "uuid",
+  "firebase_uid": "firebase-uid",
+  "device_id": "device-uuid",
+  "session_created_at": "2026-07-20T10:00:00Z",
+  "revoked": false
+}
+```
+
+**Spec:**
+- **Absolute ceiling:** 30 days from `session_created_at` (Redis key TTL) — enforced by us, since Firebase's refresh token has no fixed expiry by default and would otherwise let a session resume indefinitely (§37.B.10).
+- **Storage:** Server-side only, in Redis (§37.B.2) — there is no client-held artifact for this record; the client's only credential is Firebase's own ID token + SDK-managed refresh token, held in secure device storage by the Firebase SDK.
+- **Revocation:** Deleting or marking this record `revoked: true` is what makes "logout" and "Sign Out All Devices" take effect immediately at our layer (§37.B.5), independent of whether the already-issued 1-hour Firebase ID token has technically expired yet.
+- **Reuse/anomaly detection on the Firebase side** (suspicious refresh patterns, token replay) is Firebase's own responsibility as token issuer — not something our backend implements, since we no longer mint or track individual refresh-token `jti`s ourselves.
+
+---
+
+### 37.B.2 Session Management
+
+**Session Storage (Server-Side)**
+
+```
+Service: Redis
+Key Format: session:{session_id}
+TTL: 30 days — this is now OUR absolute ceiling (§37.B.1, §37.B.10), tracked
+     independently of Firebase, since Firebase's own refresh token has no
+     fixed expiry by default
+
+Value:
+{
+  "session_id": "uuid",
+  "identity_id": "uuid",
+  "firebase_uid": "firebase-uid",
+  "person_id": "uuid",
+  "household_id": "uuid",
+  "device_id": "device-uuid",
+  "device_name": "Alice's iPhone",
+  "created_at": "2026-07-20T10:00:00Z",
+  "last_activity": "2026-07-20T10:15:00Z",
+  "biometric_auth_at": "2026-07-20T10:15:00Z",
+  "auth_provider": "email|google|apple",
+  "revoked": false
+}
+
+Secondary Index (required for lookup by user):
+Key Format: sessions_by_identity:{identity_id}
+Type: Redis Set
+Value: {session_id, session_id, ...}
+TTL: none (cleaned up explicitly when sessions are deleted)
+```
+
+**Key Design Decisions:**
+
+1. **Device Registration:** Each session is bound to a single device (device_id).
+
+2. **Single Active Session Per User:** New login invalidates all other sessions for that user (across all devices — see §37.A Multi-Device Policy).
+   - Lookup uses the secondary index, never a `KEYS` scan: `SMEMBERS sessions_by_identity:{identity_id}` returns the small set of session_ids for that user, then each is fetched and deleted directly (`GET`/`DEL` on `session:{session_id}`).
+   - `KEYS session:*` is explicitly disallowed in this codebase — it is an O(n) blocking scan across the entire keyspace and does not scale past a trivial dataset. All session lookups must go through the `sessions_by_identity` index.
+   - On session creation: `SADD sessions_by_identity:{identity_id} {session_id}`. On session deletion: `SREM sessions_by_identity:{identity_id} {session_id}`.
+   - For atomicity (avoiding races between the index and the session record), session creation and deletion should be wrapped in a Lua script or a `MULTI`/`EXEC` transaction.
+   - Consequence: User logs in on phone → any existing session (tablet, previous phone session) ends immediately.
+   - This prevents orphaned sessions on lost devices.
+
+3. **Biometric Auth Timestamp:** Track when the user last passed an actual biometric/PIN challenge. This field is updated ONLY on a successful biometric/PIN prompt (§37.B.3) — never by a background token refresh. See §37.B.7 for why this distinction is a hard security boundary, not a convenience.
+
+4. **Last Activity:** Updated on every API call; used for idle timeout (separate from biometric timeout). **Performance note (MVP-0 acceptable, revisit at scale):** this is a synchronous Redis write on every authenticated request's hot path. Fine at MVP-0 request volume; if it becomes measurable overhead later, change to a throttled write (e.g., update at most once per 5 minutes per session) or an async/best-effort write that doesn't block the request — idle-timeout accuracy doesn't need per-request precision.
+
+---
+
+### 37.B.3 Biometric Re-Authentication
+
+**Hard rule: `biometric_auth_at` is updated ONLY by a successful biometric/PIN prompt.** A background access-token refresh proves the refresh token is valid — it does not prove the person holding the device is the account owner. Conflating the two would mean a stolen, unlocked phone could stay "trusted" indefinitely as long as the app keeps silently refreshing in the background. This is treated as a hard security boundary, not a UX nicety.
+
+**When to Re-Prompt**
+
+```
+Scenario 1: App in foreground, token not expired, within 15-min biometric window
+  → No re-prompt needed; user is active
+
+Scenario 2: App backgrounded, returns to foreground
+  → Check: (now - biometric_auth_at) > 15 minutes?
+  → If YES: prompt FaceID/Fingerprint/PIN before showing data
+  → If NO: resume transparently
+
+Scenario 3: Background access-token refresh fires (§37.B.7)
+  → Refresh happens silently; does NOT touch biometric_auth_at
+  → If the 15-min biometric window later expires while token is still valid,
+    the next foreground event still triggers a biometric prompt (Scenario 2)
+
+Scenario 4: App fully restarted (process was killed, not just backgrounded)
+  → Refresh token read from Keychain/Keystore
+  → If refresh token valid: prompt FaceID/Fingerprint/PIN before showing any data
+    (biometric_auth_at is treated as expired on cold start, regardless of elapsed time)
+  → On success: obtain new access token, set biometric_auth_at = now()
+  → If refresh token invalid/expired/revoked: show Sign In screen (full re-login required)
+
+Scenario 5: User switches apps (backgrounding), returns after 20 min
+  → Prompt FaceID/Fingerprint
+  → On success: update biometric_auth_at = now()
+  → Resume with existing tokens (refreshing if needed)
+```
+
+**Implementation Flow**
+
+```kotlin
+// Pseudo-code (iOS/Kotlin)
+
+AppDelegate.onColdStart() {
+  // App process was killed and relaunched — always treat as biometric-expired,
+  // regardless of stored biometric_auth_at timestamp
+  let firebaseUser = FirebaseAuth.currentUser  // Firebase SDK restores this from its
+                                                // own secure-storage-held refresh token
+
+  if firebaseUser == null {
+    showSignInScreen()  // full re-login required
+    return
+  }
+
+  BiometricPrompt.show(
+    title: "Verify identity to access household",
+    onSuccess: {
+      let idToken = firebaseUser.getIdToken(forceRefresh: true)  // Firebase SDK call;
+                                                                  // may itself be a no-op
+                                                                  // if the cached token is
+                                                                  // still fresh
+      let sessionValid = api.checkSession(idToken)  // our own Redis session check —
+                                                      // fails if our 30-day ceiling has
+                                                      // passed or the session was revoked,
+                                                      // even if the Firebase token is valid
+      if !sessionValid { showSignInScreen(); return }
+      session.biometric_auth_at = now()            // ONLY set here, on actual success
+      showHomeScreen()
+    },
+    onFailure: {
+      showSignInScreen()
+    }
+  )
+}
+
+AppDelegate.onWillEnterForeground() {
+  // App was merely backgrounded, process stayed alive
+  let timeSinceBiometric = now() - session.biometric_auth_at
+
+  if timeSinceBiometric > 15.minutes {
+    BiometricPrompt.show(
+      title: "Verify identity to access household",
+      onSuccess: {
+        session.biometric_auth_at = now()  // ONLY set here, on actual success
+        showHomeScreen()
+      },
+      onFailure: {
+        showSignInScreen()
+      }
+    )
+  } else {
+    // Recent biometric; skip re-prompt
+    showHomeScreen()
+  }
+}
+
+// Background token refresh (§37.B.7) — now entirely the Firebase SDK's own behavior,
+// not code we write; included here only to document that it NEVER touches
+// biometric_auth_at even though it happens automatically
+FirebaseSDK.onBackgroundTokenRefresh() {
+  // Firebase SDK refreshes the ID token silently; we do not hook this or drive it
+  // no session.biometric_auth_at update happens as a result — this is the fix for
+  // the "stolen unlocked phone stays trusted forever" issue, and it holds regardless
+  // of which layer (Firebase's or ours) does the refreshing
+}
+```
+
+**Rationale (per GDR-002 §7 Breach Containment):**
+- If device is stolen/lost while unlocked, the 15-min window limits offline access to cache before a biometric challenge is required
+- Cold start (app was killed) always requires a fresh biometric/PIN check before showing data, independent of the 15-min window — this closes the gap where an attacker force-quits and relaunches the app hoping to skip the prompt
+- Background token refresh keeps the session alive server-side but never substitutes for proving device possession
+- Biometric check is on-device (not server) — works offline
+- Balance: usability (not interrupting every few minutes during active use) + security (bounded offline window, no silent trust extension)
+
+---
+
+### 37.B.4 Offline Cache Encryption
+
+**Storage Layer**
+
+```
+Database: SQLite on mobile device
+Encryption: SQLCipher (AES-256)
+Encryption Key: Generated and held in hardware-backed keystore (Secure Enclave / Android Keystore)
+
+Library: 
+  iOS: SQLCipher/ios (via CocoaPods)
+  Android: sqlcipher/android (via Gradle)
+  Flutter: sqflite + sqlcipher plugin
+```
+
+**Key Derivation**
+
+**A key baked into client code or app config is not a secret** — anything shipped in the app binary can be extracted via decompilation or runtime inspection, regardless of encoding or obfuscation. `APP_SECRET`-style constants must not be used as part of the cipher key. The SQLCipher key must instead be generated and held inside the platform's hardware-backed keystore, never fully materialized in application memory or code:
+
+```
+// Pseudo-code
+
+// iOS: generate/store key in Secure Enclave, gated by biometric/device passcode
+let cipherKey = SecureEnclave.generateOrRetrieveKey(
+  tag: "kitchenos.sqlcipher.key",
+  accessControl: .biometryCurrentSetOrDevicePasscode,  // requires a device lock to exist
+  keySize: 256
+)
+
+// Android: generate/store key in Android Keystore, gated by biometric/device credential
+let cipherKey = AndroidKeystore.generateOrRetrieveKey(
+  alias: "kitchenos_sqlcipher_key",
+  requireUserAuthentication: true,
+  keySize: 256
+)
+
+// Pass to SQLite pragma (key retrieved from keystore at runtime, held only transiently in memory):
+// PRAGMA key = "x'{cipherKey}'";
+```
+
+**If the device has no passcode/biometric configured:** the hardware keystore cannot gate the key on user authentication. In that case, the app must warn the user explicitly (e.g., "Set a device passcode to protect your household data offline") rather than silently falling back to an ungated key. This is a deliberate degrade-with-warning, not a silent security downgrade.
+
+**Accepted degradation — biometric enrollment changes:** `.biometryCurrentSetOrDevicePasscode` means the Secure Enclave key becomes permanently unrecoverable the moment the user adds, removes, or re-enrolls a fingerprint/face — not just when biometrics are disabled entirely. The offline cache key is lost, and the user must sign in online again to re-derive it (the server-side account is unaffected; this only invalidates the local SQLCipher key). This is intentional, not a bug: `.biometryCurrentSet`-class access control exists specifically so that changing who can unlock a device also revokes what that device could previously decrypt — the alternative (`.biometryAny`, which survives enrollment changes) would let someone who re-enrolls their own fingerprint on a found/stolen unlocked phone retain access to the offline cache. For MVP-0, this trade-off is accepted as-is: a brief "we noticed your biometrics changed — sign in to restore offline access" prompt, no server-escrowed recovery key. A server-escrowed recovery path is a reasonable MVP-1+ enhancement if this proves disruptive in practice, but it adds a new key-escrow trust boundary that is out of scope for MVP-0.
+
+**Rationale:**
+- Encryption at rest (data + DB file encrypted on disk)
+- Key generation and storage happen entirely inside the Secure Enclave / Android Keystore hardware boundary; the raw key material never exists in app code, app config, or plaintext on disk
+- Key access requires the same biometric/PIN gate as session re-authentication (§37.B.3), tying offline data access to proof of device possession
+- SQLCipher is battle-tested (Signal, WhatsApp, and Wire all use variants of this pattern with keystore-backed keys, not embedded secrets)
+
+**Offline-Accessible Data (Cached)**
+
+```
+✓ Encrypted & cached:
+  • Pantry items (name, quantity, expiry)
+  • Meal plan entries
+  • Shopping lists
+  • Household member names (person_id only, not emails)
+  • Budget periods & transactions
+  • Household timeline events
+  
+✗ NOT cached:
+  • Identity info (email, auth provider)
+  • PII (phone, addresses, payment methods — not in MVP-0 anyway)
+  • Settings that require server validation
+```
+
+---
+
+### 37.B.5 Session Revocation
+
+**Single Device Logout**
+
+```
+POST /api/v1/auth/revoke
+Headers: Authorization: Bearer {firebase_id_token}
+Body: { "device_id": "current-device-id" }
+
+Response:
+{
+  "revoked": true,
+  "message": "Session ended. This device's cache cleared."
+}
+
+Server-Side:
+1. Delete our session record from redis
+2. Revoke Firebase refresh tokens for this identity via Admin SDK
+   (revokeRefreshTokens(firebase_uid)) — this is what actually invalidates
+   Firebase's own SDK-managed refresh token; our Redis deletion alone only
+   stops OUR session check, it does not touch Firebase's token
+3. Return 200 OK
+4. Client: wipe SQLite cache, redirect to Sign In
+```
+
+**"Sign Out All Devices"**
+
+```
+POST /api/v1/auth/revoke-all
+Headers: Authorization: Bearer {firebase_id_token}
+Body: {}
+
+Response:
+{
+  "revoked": true,
+  "message": "Signed out on all devices. All sessions ended."
+}
+
+Server-Side:
+1. Query redis: all our session records for this identity_id
+2. Mark each session as revoked: session.revoked = true (or delete outright)
+3. Revoke Firebase refresh tokens for this identity via Admin SDK
+   (revokeRefreshTokens(firebase_uid)) — a single call invalidates every
+   device's Firebase refresh token at once, since revocation is scoped to
+   the identity, not per-session
+4. TTL those redis records to expire immediately
+5. Return `{"revoked": true}` only — do not echo the session count in the response body. The number of devices a user has active is minor but unnecessary information disclosure; log it server-side (audit log, item 8 in Security Considerations) instead of returning it to the client.
+6. Each device (on next API call or foreground): our Redis check fails immediately (fast path); if the device is offline long enough that even its cached Firebase ID token expires (up to 1 hour), Firebase itself will also refuse to refresh it (slower path, Firebase-side backstop)
+```
+
+**Note on Cross-Device Revocation:**
+- If User A is offline on phone, then signs out all devices on web
+- Phone won't know immediately (no connectivity)
+- On phone reconnect: our Redis session check fails first (fast — takes effect the moment the record was deleted, not gated by the Firebase ID token's remaining 1-hour lifetime); if somehow only Firebase's revocation had propagated, the next Firebase token refresh would also fail
+- Client detects revocation, clears cache, shows Sign In
+- Maximum delay: time until next API call or user opens app — bounded by our Redis check, not by Firebase's up-to-1-hour token lifetime, which is the whole reason we keep our own session record rather than relying on Firebase's token expiry alone
+
+---
+
+### 37.B.6 Multi-Device Session Handling
+
+**Policy: Single Active Session Per User, Across All Devices**
+
+This section previously described two contradictory models (single-session in one place, concurrent multi-device sessions in another). The authoritative policy — confirmed and unchanged — is the one stated in TA §37.A: **only one active session per user, period.** A household member can only be signed in on one device at a time.
+
+```
+User A logs in on Device 1 (iPhone) via Firebase Client SDK, then calls our
+session/bootstrap endpoint:
+  → Our session created, session_id_1
+  → sessions_by_identity:{identity_id} = {session_id_1}
+
+User A logs in on Device 2 (iPad) via Firebase Client SDK, then calls our
+session/bootstrap endpoint:
+  → Server looks up sessions_by_identity:{identity_id} → finds session_id_1
+  → session_id_1 is revoked (redis DEL) and Firebase refresh tokens for this
+    identity are revoked via Admin SDK (revokeRefreshTokens(firebase_uid))
+  → Device 1 is marked for "logged out elsewhere" notification on next connectivity
+  → Our session created, session_id_2
+  → sessions_by_identity:{identity_id} = {session_id_2}
+
+Result: Only session_id_2 (iPad) is active. Device 1 (iPhone), on next
+foreground or API call, fails our Redis session check (fast — independent of
+Firebase's ID token still technically having up to an hour left), clears its
+local cache, and shows "You've been logged out on another device."
+```
+
+**Why single-session, not concurrent multi-device (rationale, for completeness):**
+
+The alternative — allowing simultaneous sessions on phone and tablet — is a common and reasonable pattern for many household apps, and was explicitly considered. It was rejected for MVP-0 because:
+- It doubles the number of live sessions that must be tracked, revoked, and reasoned about for breach containment (GDR-002 §7)
+- It requires an explicit "sign out other devices" UX affordance and cross-device notification model that adds scope to MVP-0
+- Single-session keeps "who currently has access to this household's data" a one-line answer, which supports Principle 8 (Stewards, Not Owners) — the account holder always knows exactly where they're logged in
+
+**Household members are not the same as multi-device.** Multiple people in a household each have their own identity, their own login, and their own single session. This policy governs one person using two devices, not two people sharing an account. "Sign Out All Devices" (§37.B.5) remains available as an explicit, user-initiated way to end all sessions for one identity.
+
+**If this policy needs to change** (e.g., user research in MVP-1 shows single-session is a significant friction point for household use), that is a product decision requiring explicit sign-off — not something to silently drift into during implementation, which is what happened in an earlier draft of this document.
+
+---
+
+### 37.B.7 Token Refresh — Now Firebase's Responsibility, Not a Custom Background Task
+
+**Per ADR-018, this section previously described a custom 13-minute background refresh task against our own `/api/v1/auth/refresh` endpoint. That endpoint no longer exists.** The Firebase Client SDK refreshes the ID token automatically in the background for as long as the app holds a valid Firebase user session — there is no custom scheduling, no manual `jti`-rotation bookkeeping, and no reuse-detection logic for us to implement, since we no longer issue the token being refreshed.
+
+```
+While app is running (Firebase SDK's own internal behavior, not our code):
+  1. Firebase Client SDK tracks the current ID token's expiry (1 hour)
+  2. Before expiry, the SDK silently exchanges the SDK-managed refresh
+     token for a new ID token — no application code triggers this
+  3. `firebaseUser.getIdToken()` always returns a currently-valid token,
+     refreshing under the hood if needed; `getIdToken(forceRefresh: true)`
+     forces an immediate refresh (used at cold start, §37.B.3)
+  4. Do NOT update biometric_auth_at as a result of this — same rule as
+     before, just now applied to Firebase's refresh instead of ours. This
+     refresh proves the SDK's refresh token is valid; it does not prove the
+     current holder of the device is the account owner. Biometric trust is
+     only ever set by §37.B.3.
+
+On Failure (Firebase refresh token invalid/expired/revoked):
+  → firebaseUser becomes null / getIdToken() throws
+  → Redirect to Sign In screen
+  → Clear our own session record, clear cache
+```
+
+**What we still own:** our own Redis session record (§37.B.2) is not refreshed by anything Firebase does — it simply exists until its 30-day TTL expires or is explicitly revoked (§37.B.5). A device can therefore hold a perfectly valid, auto-refreshing Firebase ID token while still being correctly logged out at our layer, which is exactly the mechanism that makes "Sign Out All Devices" and the 30-day ceiling work independent of Firebase's own token lifetime.
+
+---
+
+### 37.B.8 API Security Headers
+
+Every authenticated request must include:
+
+```
+Authorization: Bearer {firebase_id_token}
+X-Device-ID: {device_id}
+Content-Type: application/json
+```
+
+**Note:** Firebase's ID token does not carry our `session_id` as a claim (we don't control its claim set) — `device_id` is therefore used as a header, matched against the `device_id` recorded in our own Redis session lookup (`sessions_by_identity:{identity_id}`, keyed by `firebase_uid` resolved from the token's `sub`), rather than validated against a claim embedded in the token itself. This is a deliberate change from the earlier self-issued-JWT design, where `device_id` and `session_id` were both token claims — Firebase's token format doesn't give us that hook, so the binding check now happens entirely on our side, against our own Redis record.
+
+**Server Validation:**
+
+```
+On every auth-required endpoint:
+  1. Extract Authorization header → verify Firebase ID token (signature via
+     cached JWKS or Admin SDK verifyIdToken(); expiry checked as part of
+     the same call)
+  2. Resolve token's `sub` (firebase_uid) → our internal identity_id
+     (identities table, §37.A Data Model)
+  3. Look up our Redis session(s) for this identity_id
+     (sessions_by_identity:{identity_id}); find the one matching X-Device-ID
+  4. Verify that session record exists, is not revoked, and its
+     session_created_at is within the 30-day ceiling (§37.B.10)
+  
+If any check fails:
+  → Return 401 Unauthorized
+  → Client clears session, redirects to Sign In
+```
+
+**On instant revocation checking:** Firebase Admin SDK also offers `verifyIdToken(idToken, checkRevoked=true)`, which calls out to Firebase on every verification to check for revocation, at a latency/cost trade-off versus the default signature-only check. We do not use this — our own Redis session check (step 3–4 above) already gives us faster, cheaper, first-party revocation checking than round-tripping to Firebase for the same purpose on every request.
+
+---
+
+### 37.B.9 Edge Cases & Recovery
+
+**Case 1: Firebase ID Token Expires During API Call**
+
+```
+Client makes request with a Firebase ID token that was valid when read
+Server receives request, verifies token — valid ✓ (only checked once, at
+  the start of the request; the 1-hour window makes mid-request expiry
+  vanishingly unlikely, unlike the old 15-minute access token)
+Server processes and responds normally
+
+If a token genuinely has expired by request time:
+  • Server returns 401
+  • Client: call firebaseUser.getIdToken(forceRefresh: true) — the Firebase
+    SDK handles obtaining a fresh token
+  • Retry original request with new token
+  • (Transparent to user)
+```
+
+**Case 2: Our 30-Day Session Ceiling Reached (was: "Refresh Token Expired")**
+
+```
+User phone offline for 31+ days
+Comes back online, tries to use app
+Firebase's own SDK-managed refresh token is likely still valid (no fixed
+  expiry by default) — but OUR Redis session record has already expired
+  (30-day TTL, §37.B.1, §37.B.10)
+Our Auth Middleware returns 401 on our own session check, independent of
+  whatever Firebase says about the token itself
+
+Solution:
+  • Clear our session record (already expired via TTL), clear cache
+  • Redirect to Sign In
+  • User re-authenticates (standard login flow) — a fresh
+    session/bootstrap call creates a new Redis session record
+```
+
+**Case 3: Device Lost, User Signs Out All Devices**
+
+```
+User realizes iPhone is missing
+Logs into web dashboard (or calls support)
+Signs out on all devices
+
+On lost iPhone (when/if it reconnects):
+  • Background sync attempts: 401 (our Redis session record was revoked via
+    revoke-all; Firebase's refresh tokens for this identity were also
+    revoked via Admin SDK, so the Firebase SDK's own next refresh attempt
+    would independently fail too)
+  • Next API call: detects revocation
+  • Clears SQLite cache
+  • Shows Sign In screen (no sensitive data exposed)
+```
+
+**Case 4: User Logs In on New Device While Old Device Still Has a Session**
+
+```
+User logs in on Device 2 (new phone)
+Device 1 (old phone) still holds a session
+
+Behavior (per §37.A single-session policy, §37.B.6):
+  • Device 1's session is revoked immediately as part of Device 2's login
+  • Device 1, on next foreground or API call, receives 401
+  • Device 1 clears its local cache and shows "You've been logged out on another device"
+  • Device 2 is now the sole active session
+
+Rationale:
+  • Matches the single-session-per-user policy (§37.A) — there is no
+    "gradual migration" window where both devices are trusted
+  • If a user is intentionally migrating devices, the old device simply
+    needs to be signed back in if they want to keep using it, which will
+    in turn end the new device's session — the policy is symmetric
+```
+
+**Case 5: App Restarted (Process Killed) with a Valid Refresh Token**
+
+```
+User force-quits the app or the OS kills it in the background
+User reopens the app
+
+Behavior (per §37.A Session Management, §37.B.3 Scenario 4):
+  • Firebase's currentUser is restored from its own SDK-managed secure
+    storage (Keychain/Keystore, managed by the Firebase SDK, not our code)
+  • biometric_auth_at is treated as expired on cold start, regardless of
+    how much time actually elapsed
+  • Biometric/PIN prompt is shown before any household data renders
+  • On success: a fresh Firebase ID token is obtained (getIdToken(forceRefresh:
+    true)), our own Redis session is checked, biometric_auth_at set to now()
+  • On failure, no biometric available, or our Redis session check fails
+    (e.g., 30-day ceiling reached): Sign In screen shown
+
+This is NOT the same as "sessions don't persist across restart" in the
+literal sense — the refresh token does persist and is used. What does NOT
+persist is standing access to data without re-proving device possession.
+```
+
+---
+
+### 37.B.10 Related Decisions & Deferred Features
+
+**Absolute Session Ceiling:** Regardless of activity, our own Redis session record is hard-capped at 30 days (§37.B.1, §37.B.2). **This is now entirely our own enforcement, not Firebase's** — Firebase's SDK-managed refresh token has no fixed expiry by default, so without this our-side ceiling, a session could otherwise resume indefinitely. This is the system's backstop against indefinite session life, per OWASP MASVS guidance to force full re-authentication after a fixed window even for continuously-active sessions. No design in this spec allows a session to outlive 30 days without a full re-login, regardless of what Firebase's own token state says.
+
+**Deferred to MVP-1+:**
+
+- Session analytics (time-to-refresh, revocation patterns)
+- Concurrent session limit (e.g., max 3 devices per user) — only relevant if the multi-device policy in §37.B.6 is revisited
+- Device trust / "Remember this device" option
+- Device fingerprinting (to detect suspicious logins)
+- Passwordless auth (WebAuthn / FIDO2 registration after login) — **known current gap:** Firebase has no native production passkey support as of this writing (ADR-018); would need manual WebAuthn integration or a provider change if this becomes a firm requirement sooner
+- Two-factor authentication — **now largely a configuration change:** Firebase natively supports TOTP MFA (ADR-018), so this is lower-effort than the original custom-backend framing assumed
+- SSL/TLS certificate pinning (recommended before handling any financial account linking or payment features; not required for MVP-0's record-and-display-only budget scope per Vision §60)
+
+---
+
+### Related Documents
+
+- TA §37.A: Authentication Layer (signup, signin, password reset)
+- ADR-009: Identity Isolation — session must not leak identity into domain layer
+- ADR-014: Session Continuity Model — authoritative record of the single-session and biometric-gated-resume policies specified in this section (amended by ADR-018)
+- ADR-015: Offline Cache Encryption Strategy — authoritative record of the SQLCipher + hardware-backed key approach specified in §37.B.4
+- ADR-018: Firebase Authentication for Credential Storage, with a Custom Session Policy Layer on Top — authoritative record of the Firebase-ID-token-plus-our-own-Redis-session split specified throughout this section
+- GDR-002 §7: Breach Containment — revocation prevents spread if device compromised
+- DOC-072: Authentication Wireframes (Session lifecycle visual)
+- `100_Security/`: Detailed threat modeling and incident response
+
+---
 
 ---
 

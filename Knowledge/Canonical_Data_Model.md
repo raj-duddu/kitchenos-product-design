@@ -41,11 +41,12 @@ persons
 ├── id (uuid)                ← person_id used everywhere
 ├── identity_id              ← FK to identities; never used in AI or analytics
 ├── age_group                adult | teen | child | infant
-└── age_range                25-34 | 35-44 | etc. (optional)
+└── age_range                25-34 | 35-44 | etc. (optional, adult-only)
 ```
 
 Owned by: Domain layer.
 **person_id is the universal cross-product identifier. identity_id is the auth bridge and must never leak into product logic.**
+**Constraint:** `age_group` is authoritative; `age_range` must never contradict it (e.g. `age_group: child` with an adult `age_range` is invalid). This is a canonical rule, not a KitchenOS-specific one — any product built on this Person concept inherits it. The concrete valid-pairing table and enforcement requirements are defined once, in `Products/KitchenOS/20_Domain_Model.md` (Person aggregate invariants), since KitchenOS is the first and currently only implementation; future products should apply the same rule rather than re-deriving it.
 
 ---
 

@@ -19,6 +19,8 @@ date: 2026
 **Stage Gate:** Stage 5 of Product Development Lifecycle
 **Operating Principles:** 1 (Transform Complexity into Clarity), 9 (Simplicity Is a Feature). No conflicts identified.
 
+> **Amended 2026-09-21 by founder decision** — scope: bridge-contract example filename (Decision, "Bridge contract" bullet); decision unchanged. `AGENTS.md` — Claude Code's native cross-tool fallback since v2.1.277 (Sept 2026), also read by Codex, Cursor, Copilot and others — is an equally valid bridge-contract filename alongside CLAUDE.md and CONTRIBUTING.md (named in plain text, not as links — they live in the implementation repository); the requirement is the thin, pointer-only pattern, never a specific filename. Triggered by consolidating the knowledge repository's own loader from CLAUDE.md to AGENTS.md (this repository, not the implementation repository this ADR's example names) once Claude Code added native support; recorded here so the implementation repository's eventual bridge contract isn't read as mandating CLAUDE.md specifically. See History.
+
 ---
 
 ## Context
@@ -100,6 +102,7 @@ Rejected: the code repository is weeks away at most, and an unrecorded topology 
 |---|---|---|---|
 | 2026-07-04 | Proposed | Claude (Architect role), sponsored by @raj-duddu | PR # 18 |
 | 2026-07-04 | Accepted | @raj-duddu | PR # 18 |
+| 2026-09-21 | Amended — bridge-contract example filename updated to also name `AGENTS.md` | @raj-duddu (founder decision, drafted via Claude/Cowork) | This repository's CLAUDE.md → AGENTS.md consolidation; Claude Code AGENTS.md support (v2.1.277-278, Sept 2026) |
 
 ---
 

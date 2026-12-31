@@ -204,6 +204,8 @@ Stage 5 has two parts that may overlap for simple features or run sequentially f
 
 > **Terminology:** Technical Design is the activity. The document it produces is called a **Solution Design (SD)**. These terms are interchangeable in conversation; use "Solution Design" when referring to the document.
 
+> **Numbering:** SD numbers are a single sequence assigned in the order Solution Designs are written — they are **not** the PRD number, and the two will drift apart over time (e.g. SD-002 is cross-cutting infrastructure with no PRD at all; the PRD-002 feature's own Solution Design is a later, higher number). A Solution Design links to its PRD through its `feature:` frontmatter field (`feature: PRD-XXX`, or `feature: N/A — <reason>` for cross-cutting work not tied to a single PRD) — never by assuming the numerals match. This mirrors how ADR/PDR/UXDR numbers already relate to PRD numbers: not at all, by design.
+
 **Activities:**
 - For **simple features**: add a brief Technical Design section to the PRD.
 - For **complex features** (new services, non-trivial data flows, significant domain model changes): write a full Solution Design using `Templates/LLD_Template.md`.
@@ -219,6 +221,7 @@ Stage 5 has two parts that may overlap for simple features or run sequentially f
 - [ ] Tech Lead has approved the Technical Design.
 
 **Outputs:**
+- `Products/KitchenOS/45_Solution_Designs/ARC-XXX_PRD-XXX_Architecture_Review.md` — the completed Architecture Review Checklist (Part A), including gate outcome and conditions. See `00_Knowledge_Map.md` Documentation Manifest for its governance class.
 - Updated `Products/KitchenOS/20_Domain_Model.md` (if changed).
 - Updated `Products/KitchenOS/40_Technical_Architecture.md` (if changed).
 - `Products/KitchenOS/60_Decision_Records/ADRs/ADR-XXX_Decision.md` (if applicable).
@@ -453,7 +456,7 @@ Every stage produces or updates exactly one class of documents. Nothing gets los
 | 2 — Discovery | Discovery notes (in PRD background) |
 | 3 — Product Definition | `Products/KitchenOS/30_PRDs/PRD-XXX.md`, `Products/KitchenOS/60_Decision_Records/PDRs/PDR-XXX.md` |
 | 4 — UX Design | Wireframes in PRD, `Products/KitchenOS/60_Decision_Records/UXDRs/UXDR-XXX.md` |
-| 5 — Architecture Review | `Products/KitchenOS/20_Domain_Model.md`, `Products/KitchenOS/40_Technical_Architecture.md`, `Products/KitchenOS/60_Decision_Records/ADRs/ADR-XXX.md` |
+| 5 — Architecture Review | `Products/KitchenOS/45_Solution_Designs/ARC-XXX_Architecture_Review.md`, `Products/KitchenOS/20_Domain_Model.md`, `Products/KitchenOS/40_Technical_Architecture.md`, `Products/KitchenOS/60_Decision_Records/ADRs/ADR-XXX.md` |
 | 6 — Planning | Engineering tickets |
 | 7 — Development | Code + tests |
 | 8 — Testing | QA sign-off |

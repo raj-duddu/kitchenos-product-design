@@ -133,6 +133,17 @@ A human being in the KitchenOS domain. Global and portable across households.
 - `PersonProfile` owns all stable facts about a Person: age group, dietary restrictions, allergies, goals, and any health measurements required by an active goal (e.g. height, weight). There is no separate `HealthProfile` — a profile-inside-a-profile adds indirection without adding clarity. All stable Person facts live flat on `PersonProfile`.
 - Learned preferences (cuisine affinity, shopping habits, meal acceptance rates) are NOT part of Person. They belong to the Household Intelligence Model.
 - A Person's allergies and goals travel with them to every Household they join. HouseholdMembership does not override PersonProfile facts.
+- **`age_group` is authoritative; `age_range` is an optional refinement that must never contradict it.** As modeled purely as two independent fields, nothing stops an invalid pairing like `age_group: child` with `age_range: 35-44`. The enforced pairing:
+
+  | `age_group` | Allowed `age_range` |
+  |---|---|
+  | `adult` | One of `18-24`, `25-34`, `35-44`, `45-54`, `55+`, or `NULL` |
+  | `teen`, `child`, `infant` | `NULL` only |
+  | not yet provided | `NULL` |
+
+  The `18-24`–`55+` bands are adult-only; they are never reused for other age groups. If child-specific nutrition/portion bands are needed later (e.g. `0-2`, `3-5`, `6-12`, `13-17`), add them as a separate, explicitly-scoped field with its own privacy and safety handling — do not overload `age_range`.
+
+  **Enforcement:** validated in the domain service on every Person create/update — this is the primary and required enforcement point, never left to the client to self-police. Once `persons` has a physical SQL schema (it is currently expressed only as the pseudo-schema below; TA has no `CREATE TABLE persons` yet), a database `CHECK` constraint enforcing the same pairing is required as defense in depth, not as a substitute for domain-service validation.
 
 ### WeeklyMealPlan
 The household's committed meal strategy for a week. Contains a set of MealPlans.
@@ -204,9 +215,9 @@ A real-world purchasing event. The Execution Layer for shopping — the exact pa
 
 **Invariants:**
 - A ShoppingTrip is initiated from a ShoppingList (or manually). It does not create a ShoppingList retroactively.
-- A ShoppingTrip is completed by receipt scan or manual confirmation. Both paths produce the same `PantryItemsAddedFromReceipt` events.
-- **Receipt is evidence, not the reality.** The ShoppingTrip is the real-world event. The Receipt is how KitchenOS learns what was purchased. A ShoppingTrip can be completed without a receipt (manual confirmation).
-- Pantry additions are produced only when a ShoppingTrip is `status: confirmed`. Never on ShoppingList creation or receipt scan alone.
+- **Receipt is evidence, not the reality.** A receipt can be processed on its own or as part of a ShoppingTrip. Either way, `ReceiptItemsConfirmed` triggers `PantryItemsAddedFromReceipt` and `BudgetSpendRecorded`. A ShoppingTrip can also be completed without a receipt (manual confirmation).
+- A ShoppingTrip may be supported by zero or more receipts that provide evidence of purchases made during the trip.
+- Only confirmed purchases change household state.
 - Duplicate receipt detection runs before confirmation. A duplicate receipt produces `ReceiptMarkedDuplicate` and blocks pantry additions.
 
 > The shopping lifecycle mirrors cooking:
@@ -343,6 +354,9 @@ persons                            ← domain layer: stable facts about a human 
   identity_id       uuid → identities.id   the only bridge to auth layer; never read by AI
   age_group         string         "adult" | "teen" | "child" | "infant"
   age_range         string, nullable   "18-24" | "25-34" | "35-44" | "45-54" | "55+"
+                                    -- adult-only; must be NULL for teen/child/infant.
+                                    -- See Person invariants (Aggregate Roots, above) for
+                                    -- the enforced age_group/age_range pairing.
   created_at        timestamptz
 
 households
@@ -501,6 +515,11 @@ receipts                           ← evidence of a shopping trip; not the trip
   total_amount      numeric, nullable
   currency          string, nullable
   status            string    "processing" | "confirmed" | "duplicate" | "rejected"
+  printed_store_name string, nullable  ← store name printed on the receipt, populated from extraction; distinct from shopping_trips.store_name (what the trip recorded)
+  receipt_date      date, nullable     ← printed receipt date, populated from extraction
+  extraction_hash   string, nullable   ← hash of normalized extracted line items; store+date+hash is the duplicate-detection match basis
+  photo_expires_at  timestamptz, nullable   ← photo auto-delete deadline; always visible to the user
+  photo_kept        boolean            ← per-receipt Keep pin exempts photo from auto-delete
 
 > Receipt is how KitchenOS learns what was purchased.
 > ShoppingTrip is what actually happened.
@@ -724,6 +743,8 @@ Events are organised by bounded context. All events share the standard envelope 
 - `PantryReceiptAdditionsReversed`
 - `BudgetSpendReversed`
 - `ShoppingMatchesUnlinked`
+- `ReceiptConfirmationUndone`     ← user undid a confirmed receipt within the time window; reverts to review state
+- `ReceiptDeleted`                ← user discarded an unconfirmed or undone receipt from the review screen
 
 ### Pantry
 - `ItemAddedToPantry`
@@ -812,7 +833,7 @@ household_id        uuid            always present
 actor_type          string          "user" | "system" | "ai" | "expert"
 actor_id            uuid            person_id, system process id, or expert_profile_id
 source_type         string          "cook_mode" | "receipt_scan" | "manual" | "ai_recommendation" | "expert_plan"
-entity_type         string          the aggregate type affected, e.g. "pantry_item"
+entity_type         string          the type of the primary record the event is about, e.g. "pantry_item"
 entity_id           uuid            the affected entity
 occurred_at         timestamptz     when the event happened (not when it was stored)
 payload             jsonb           event-specific data
@@ -825,6 +846,8 @@ privacy_level       string          "household" | "member_only" | "expert_scoped
 
 **Key envelope fields:**
 
+- `entity_type` / `entity_id` — the primary record the event is about: the aggregate root or an entity inside it. The aggregate root remains the sole *emitter* (see Aggregate Root in the Ubiquitous Language) — these fields name the *subject*, not the emitter. This keeps per-record history (e.g. everything that happened to one pantry item) a direct lookup rather than a payload search. An event that is one business fact about many records names the initiating record as its subject and lists the others in `payload`; where per-record history matters, emit one event per record instead.
+- `domain` — the owning bounded context, mirroring the `{context}.*` event grouping above; it is redundant with `event_type` by design (cheap to filter on) and must never contradict it.
 - `correlation_id` — one receipt scan produces multiple events (`ReceiptScanned`, `PantryItemsAddedFromReceipt`, `BudgetSpendRecorded`). All share the same `correlation_id`.
 - `causation_id` — shows which event caused another. `PantryItemsAddedFromReceipt` is caused by `ReceiptItemsConfirmed`.
 - `reversal_of` — links a reversal or correction event to the event it reverses. Never overwrite the original.
