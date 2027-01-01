@@ -81,11 +81,11 @@ All events use the Standard Event Envelope; one scan shares a `correlation_id` e
 -- receipts.shopping_trip_id carries NO foreign key yet: shopping_trips is
 -- created by the Shop feature and the column is never written until then;
 -- the constraint is added with that table.
--- PRD expects no new tables beyond the context's own. If proposal storage
--- does not fit the receipt tables, add:
--- receipt_proposals(id, receipt_id, extraction_json, totals_check_status,
---                   model_version, prompt_version, created_at)
--- Decision recorded here at Tech Lead review (Architecture Review condition 2).
+-- Proposal storage: receipt_proposals (Open Question 2, resolved 2026-12-31).
+-- It does not fit `receipts`: a proposal is what the user is asked to review,
+-- a receipt is the evidence record, and manual entry needs the former without
+-- an extraction. Columns are in the Domain Model. The migration also creates
+-- household_timeline_entries (read model, Domain Model).
 
 -- Duplicate detection (PRD-001 BDD: "matches store, date, and extraction
 -- hash"). printed_store_name and receipt_date are the values printed on the
@@ -116,6 +116,18 @@ CREATE INDEX idx_receipts_dedupe ON receipts (household_id, printed_store_name, 
 | Intelligence (beliefs, confidence) | Yes | Correction learning signals only; read-side |
 
 > **Invariant check:** intelligence consumes domain events; domain never reads intelligence in this flow. Direction preserved.
+
+---
+
+### Receipt status transitions
+
+```text
+(scan)    processing ──► ready_for_review ──► confirmed ──(undo ≤ window)──► ready_for_review
+              └──► rejected        │  └──► duplicate
+(manual)  ready_for_review ────────┘
+DELETE is legal from any status except processing and confirmed; it removes the receipt and
+proposal rows and leaves the `ReceiptDeleted` event as the record.
+```
 
 ---
 
@@ -157,7 +169,13 @@ CREATE INDEX idx_receipts_dedupe ON receipts (household_id, printed_store_name, 
 
 ### Pantry / Budget modules
 
-**Responsibility:** react to confirmation and undo events; no direct calls from the Receipt module (event-driven, per DOC-040 module isolation).
+**Responsibility:** react to confirmation and undo events; no direct calls from the Receipt module (event-driven, per DOC-040 module isolation). Events are dispatched synchronously inside the confirming database transaction (ADR-004, ADR-005): either the receipt, pantry, budget, Timeline and events all change, or none do.
+
+- **Pantry, confirm:** one new PantryItem per confirmed food row. No merging with existing items by name (normalization is MVP-1). Quantity defaults to 1 `each` when the row has none; category is `uncategorized` until a feature sets it.
+- **Pantry, undo:** the quantity this receipt added is subtracted, never below zero. Rows stay (no hard deletes, Domain Model); items at zero are not shown.
+- **Budget, confirm:** records the printed total; if there is none, the sum of all rows still on the receipt, food and non-food. Period selection follows the Domain Model Budget invariant. Currency defaults to USD.
+- **Budget, undo:** a negative entry, never an edit.
+- **Finding what to reverse:** handlers ask the Event module for the latest event of a given type under the receipt's `correlation_id`. This is the one permitted read of `domain_events` by a domain module: a reversal must name the event it reverses (`reversal_of`). Household state is never read from it.
 
 ### Flutter (mobile)
 
@@ -251,10 +269,16 @@ CREATE INDEX idx_receipts_dedupe ON receipts (household_id, printed_store_name, 
 | Method | Path | Purpose | Error cases |
 |---|---|---|---|
 | POST | /receipts | Upload capture; create extraction job | 400 invalid image, 401/403, 413 too large |
+| POST | /receipts/manual | Manual quick-entry (PRD-001 Story 4): creates a receipt directly in `ready_for_review` with an `origin: manual` proposal; every row settled | 401/403, 422 invalid entry |
+| GET | /receipts | List the household's receipts with status | 401/403 |
 | GET | /receipts/{id}/proposal | Fetch proposal for review | 401/403, 404 receipt missing, 409 proposal not ready |
-| POST | /receipts/{id}/confirm | Confirm reviewed items | 401/403, 404, 409 duplicate, 422 invalid edits |
+| POST | /receipts/{id}/confirm | Confirm reviewed items | 401/403, 404, 409 duplicate / not in review, 422 invalid edits |
 | POST | /receipts/{id}/undo | Undo within window | 401/403, 404, 410 window expired |
 | DELETE | /receipts/{id} | Delete receipt + image + proposal | 401/403, 404, 409 already confirmed (must undo first) |
+
+Another household's receipt returns 404, not 403, so its existence is not disclosed. The confirm request carries the full reviewed row list; a proposal row missing from it counts as removed. The server, not the client, works out corrections and exclusions by comparing with the proposal.
+
+Manual entry emits no event of its own: nothing was scanned and no household state has changed. Its first event is `ReceiptItemsConfirmed`, with `source_type: manual`.
 
 Full request/response schemas to `80_API_Reference/` when that section is created.
 
@@ -302,12 +326,21 @@ Then the receipt enters `rejected` state, the user is notified with retake and
 
 ---
 
+## Delivery Increments
+
+| Increment | Contains | Status |
+|---|---|---|
+| 1 — Local sample | Manual quick-entry → review → confirm → pantry, budget, Timeline → undo / delete. Local machine and test data only | Approved to build by founder, 2026-12-31 (PRD-001, Local Sample Increment; ARC-001, Amendment 2) |
+| 2 — Photo scanning | Everything else in this document: capture, extraction, offline queue, push | Not started — this Solution Design still needs Tech Lead approval, and ARC-001 condition 1 (security review) applies in full |
+
+---
+
 ## Open Questions
 
 | # | Question | Owner | Status |
 |---|---|---|---|
 | 1 | PRD-001 OQ-6: per-line `image_region` from extraction, or zoomable full-image viewer as the floor? Contract above makes regions optional; viewer is the guaranteed floor. Proposed: accept optional-region contract. | Architect + Tech Lead | Open — resolve at SD review |
-| 2 | Does proposal storage fit existing receipt tables, or is `receipt_proposals` needed? | Tech Lead | Open — resolve at SD review |
+| 2 | Does proposal storage fit existing receipt tables, or is `receipt_proposals` needed? | Tech Lead | **Resolved 2026-12-31** — `receipt_proposals` is needed; see Data Model Changes |
 | 3 | Initial needs-review threshold value (calibrated from evaluation set) | Product + Architect | Open — blocked on evaluation set |
 
 ---

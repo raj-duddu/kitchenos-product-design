@@ -110,7 +110,7 @@ Neither of these has a capture/monitoring pipeline defined yet — see `Products
 ```text
 Command issued
   -> Correct event written to domain_events
-  -> Correct fields, aggregate_id, envelope
+  -> Correct fields, entity_id, envelope
   -> Materialized household state view updated
   -> Household Timeline read model updated
 
@@ -338,7 +338,7 @@ For KitchenOS, integration tests should verify the full event chain, not just in
 1. Set up initial household state in test database
 2. Issue a command (POST /events or equivalent)
 3. Assert: correct event written to domain_events
-4. Assert: correct fields, aggregate_id, event_type in event envelope
+4. Assert: correct fields, entity_id, event_type in event envelope
 5. Assert: materialized household state view updated correctly
 6. Assert: Household Timeline read model updated correctly
 7. Assert: recommendation or notification triggered if expected
@@ -347,19 +347,19 @@ For KitchenOS, integration tests should verify the full event chain, not just in
 **Example — Receipt scan chain:**
 
 ```text
-Command: ReceiptScanRequested
+Command: confirm a reviewed receipt
 
-Verify event chain:
-  ReceiptImported written to domain_events ✓
-  PantryUpdated written to domain_events ✓
-    -> pantry table reflects new quantities ✓
-  BudgetUpdated written to domain_events ✓
-    -> budget summary reflects receipt total ✓
-  RecommendationGenerated written to domain_events ✓
-    -> recommendation references updated pantry state ✓
-  HouseholdTimelineUpdated ✓
-    -> Timeline entry: "Receipt from [Store] imported"
+Verify event chain (one correlation_id throughout):
+  ReceiptItemsConfirmed written to domain_events ✓
+  PantryItemsAddedFromReceipt written, caused by ReceiptItemsConfirmed ✓
+    -> pantry_items reflects the confirmed food rows ✓
+  BudgetSpendRecorded written, caused by ReceiptItemsConfirmed ✓
+    -> budget period spend reflects the receipt total ✓
+  Household Timeline read model updated (a projection, not an event) ✓
+    -> one grouped entry for the receipt
 ```
+
+Event names in examples and tests must exist in the Domain Model's Domain Events catalogue (`Products/KitchenOS/20_Domain_Model.md`), which is the only authority for them.
 
 This pattern is more valuable than unit tests alone because it proves the entire product behaviour works end to end, not just individual pieces in isolation.
 
@@ -373,7 +373,7 @@ DDD is not a testing methodology. It is the architectural discipline that keeps 
 |---|---|
 | Bounded contexts | Pantry domain, Shopping domain, Cooking domain, Household domain, AI/Recommendation domain, Expert Marketplace domain |
 | Aggregates | Household (root aggregate), Recipe, PantryItem, ShoppingList |
-| Domain events | ReceiptScanned, MealCooked, PantryItemConsumed, CorrectionIssued, RecommendationGenerated |
+| Domain events | ReceiptItemsConfirmed, MealSessionCompleted, PantryItemConsumed, CorrectionEventCreated, MealRecommended |
 | Ubiquitous language | Household Timeline, Household Decision Engine, Cook Mode, Allergy Guard, Correction Event |
 | Value objects | Ingredient, Portion, AllergyRule, GoalType |
 

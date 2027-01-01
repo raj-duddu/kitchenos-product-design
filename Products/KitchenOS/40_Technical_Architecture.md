@@ -1874,7 +1874,7 @@ Authentication is a foundation service that gates access to the domain. It opera
 
 **Multi-Device Policy:**
 - Only one active session per identity at a time, across all devices — this is our own policy (ADR-014), not a Firebase feature.
-- New login on Device B immediately invalidates Device A's session: our backend calls Firebase Admin SDK's refresh-token revocation for that identity, and marks our own Redis session record for Device A as revoked — the combination gives both "no new ID tokens can be minted for A" (Firebase-side) and "the next request from A fails our own session check immediately" (our side, faster than waiting for A's already-issued 1-hour ID token to expire naturally).
+- New login on Device B immediately invalidates Device A's session: our backend deletes our own Redis session record for Device A, so A's next request fails our session check at once. **Firebase refresh tokens are not revoked here**, because that call applies to the whole identity and would revoke Device B's new sign-in as well. Device A may still hold a valid Firebase sign-in, so it is kept out by the new-sign-in rule in §37.B.6.
 - Device A is notified on next connectivity: "You've been logged out on another device."
 - Rationale unchanged from ADR-014: household data is sensitive; single-session model reduces breach surface per GDR-002 §7 and keeps account control unambiguous per Principle 8.
 
@@ -1972,7 +1972,7 @@ CREATE INDEX idx_identity_active ON identity_sessions (identity_id, revoked_at) 
 | Endpoint | Method | Purpose | Auth Required |
 |---|---|---|---|
 | *(none — client calls Firebase Client SDK directly)* | — | Signup, login, social sign-in | No |
-| `/api/v1/auth/session/bootstrap` | POST | First call after Firebase sign-in: creates/updates our `identities` row, resolves household context, establishes our Redis session record | Yes (Firebase ID token) |
+| `/api/v1/auth/session/bootstrap` | POST | First call after Firebase sign-in: creates/updates our `identities` row, resolves household context, establishes our Redis session record. Refused with 401 if the sign-in is older than the latest session (§37.B.6) | Yes (Firebase ID token) |
 | `/api/v1/auth/revoke` | POST | End session on current device (logout) — revokes our Redis record and the Firebase refresh token via Admin SDK | Yes |
 | `/api/v1/auth/revoke-all` | POST | End all sessions for this identity ("Sign Out All Devices") | Yes |
 | `/api/v1/auth/password-reset/confirm` | POST | Backend-mediated reset confirm — verifies Firebase reset code, runs breach check, completes change via Admin SDK (ADR-017) | No (Firebase reset code in body) |
@@ -2480,8 +2480,8 @@ session/bootstrap endpoint:
 User A logs in on Device 2 (iPad) via Firebase Client SDK, then calls our
 session/bootstrap endpoint:
   → Server looks up sessions_by_identity:{identity_id} → finds session_id_1
-  → session_id_1 is revoked (redis DEL) and Firebase refresh tokens for this
-    identity are revoked via Admin SDK (revokeRefreshTokens(firebase_uid))
+  → session_id_1 is deleted (redis DEL). Firebase refresh tokens are NOT
+    revoked: that call covers the whole identity, Device 2 included
   → Device 1 is marked for "logged out elsewhere" notification on next connectivity
   → Our session created, session_id_2
   → sessions_by_identity:{identity_id} = {session_id_2}
@@ -2491,6 +2491,16 @@ foreground or API call, fails our Redis session check (fast — independent of
 Firebase's ID token still technically having up to an hour left), clears its
 local cache, and shows "You've been logged out on another device."
 ```
+
+**New-sign-in rule: an ended session cannot be restarted without signing in again.** Device 1 may still hold a valid Firebase sign-in, which on its own would let it call session/bootstrap and take the session back. The server therefore checks the token's `auth_time`, the moment the user actually signed in, which Firebase carries unchanged through token refreshes:
+
+- Bootstrap is accepted only if `auth_time` is later than the start of the identity's most recent session.
+- One exception: a repeat call from the device that already holds the live session, so a retry after a dropped connection works.
+- Otherwise the server returns 401 and the app shows Sign In. The most recent session is read from `identity_sessions`, so the rule still holds after a session has expired from Redis or been signed out.
+
+**Explicit sign-out still revokes Firebase refresh tokens** (§37.B.5). There the user wants every device ended, so an identity-wide call is right.
+
+> **Corrected 2026-12-31.** This section previously called `revokeRefreshTokens` when a new device signed in. A test against the Firebase emulator showed the new device's own sign-in marked as revoked by that call. The single-session policy (ADR-014) is unchanged; only the mechanism is.
 
 **Why single-session, not concurrent multi-device (rationale, for completeness):**
 
@@ -2633,6 +2643,8 @@ Behavior (per §37.A single-session policy, §37.B.6):
   • Device 1, on next foreground or API call, receives 401
   • Device 1 clears its local cache and shows "You've been logged out on another device"
   • Device 2 is now the sole active session
+  • Device 1 cannot restart its session without signing in again (§37.B.6,
+    new-sign-in rule)
 
 Rationale:
   • Matches the single-session-per-user policy (§37.A) — there is no

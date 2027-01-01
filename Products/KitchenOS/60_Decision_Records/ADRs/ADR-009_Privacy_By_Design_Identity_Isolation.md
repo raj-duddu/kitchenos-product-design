@@ -182,7 +182,7 @@ Rejected because:
 |---|---|---|---|
 | 2026 | Accepted | Founders, Product Architect | pre-dates History enforcement |
 | 2026-07-21 | `referenced_by` gained ADR-014 and ADR-015; decision unchanged | @raj-duddu | commit 8b2109b |
-| 2026-12-31 | Backfilled `operating_principles` (retrospective citation: Principles 5 and 8 — `Company/Operating_Principles.md` names this record as their implementation) and this History section | @raj-duddu | PR # (add on merge) |
+| 2026-12-31 | Backfilled `operating_principles` (retrospective citation: Principles 5 and 8 — `Company/Operating_Principles.md` names this record as their implementation) and this History section | @raj-duddu | PR # 21 |
 
 ---
 

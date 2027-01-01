@@ -247,6 +247,7 @@ Grocery spend tracking for a Household over a period.
 **Invariants:**
 - Budget spend is recorded by events from the Receipt context, not set directly.
 - Reversals (e.g., duplicate receipt) produce `BudgetSpendReversed` events.
+- Spend is never dropped or blocked because no budget exists. If no period covers the spend date, the Budget context opens a calendar-month period with no target `amount` (`BudgetPeriodCreated`) and records against it. The spend date is the date printed on the receipt, or the confirmation date when there is none.
 
 ### Provider *(Expert Marketplace context)*
 An organisation or individual that Expert accounts belong to.
@@ -514,12 +515,26 @@ receipts                           ← evidence of a shopping trip; not the trip
   raw_text          text, nullable
   total_amount      numeric, nullable
   currency          string, nullable
-  status            string    "processing" | "confirmed" | "duplicate" | "rejected"
+  status            string    "processing" | "ready_for_review" | "confirmed" | "duplicate" | "rejected"
+                                    ← ready_for_review: a proposal exists and awaits the user; undo returns here
   printed_store_name string, nullable  ← store name printed on the receipt, populated from extraction; distinct from shopping_trips.store_name (what the trip recorded)
   receipt_date      date, nullable     ← printed receipt date, populated from extraction
   extraction_hash   string, nullable   ← hash of normalized extracted line items; store+date+hash is the duplicate-detection match basis
   photo_expires_at  timestamptz, nullable   ← photo auto-delete deadline; always visible to the user
   photo_kept        boolean            ← per-receipt Keep pin exempts photo from auto-delete
+  correlation_id    uuid               ← shared by every event of this receipt, across confirm, undo and re-confirm
+  confirmed_at      timestamptz, nullable   ← start of the undo window; null unless status is "confirmed"
+
+receipt_proposals                  ← what the user is asked to review; never household state
+  id                   uuid
+  receipt_id           uuid → receipts.id   one proposal per receipt
+  origin               string    "extraction" | "manual"
+  content              jsonb     the proposed rows: extraction output, or what the user typed in manual quick-entry
+  reviewed_content     jsonb, nullable   the rows as last confirmed; review reopens from these after an undo
+  totals_check_status  string    "reconciled" | "mismatch" | "not_applicable"   (manual entry has nothing to reconcile)
+  model_version        string, nullable   null for manual
+  prompt_version       string, nullable   null for manual
+  created_at           timestamptz
 
 > Receipt is how KitchenOS learns what was purchased.
 > ShoppingTrip is what actually happened.
@@ -620,7 +635,7 @@ budgets
   household_id  uuid → households.id
   period_type   string    "weekly" | "monthly"
   period_start  date
-  amount        numeric
+  amount        numeric, nullable   the household's target; null = spend is tracked with no target set
   currency      string
 
 budget_entries
@@ -630,6 +645,22 @@ budget_entries
   category      string
   recorded_at   timestamptz
   source_event  uuid → domain_events.event_id
+
+> Budget entries are never edited or removed. A reversal is a new entry with a negative amount whose
+> source_event is the `BudgetSpendReversed` event. Spend for a period is the sum of its entries.
+```
+
+### Household Timeline Read Model
+
+```text
+household_timeline_entries         ← read model (Business Invariant 9): rebuildable from domain_events at any time
+  correlation_id  uuid             one entry per correlation_id — one user action, one entry
+  household_id    uuid → households.id
+  entry_type      string           "receipt" (other types arrive with their features)
+  status          string           "confirmed" | "undone" | "duplicate" | "deleted"
+  details         jsonb            facts for rendering (store, items added, amount); never pre-written UI text
+  occurred_at     timestamptz
+  updated_at      timestamptz
 ```
 
 ### Expert Marketplace Context

@@ -17,7 +17,7 @@ date: 2026
 **Owner:** Product (drafted via PM role, sponsored by @raj-duddu)
 **Stage Gate:** Stage 5 of Product Development Lifecycle (Stages 3–4 gates passed 2026-07-11)
 **Created:** 2026-07-03
-**Last Updated:** 2026-07-11
+**Last Updated:** 2026-12-31
 
 ---
 
@@ -93,7 +93,24 @@ This PRD is a top-of-stack feature, not a foundation: it validates systems it as
 
 **Status (2026-07-20):** All five prerequisite capabilities are now scheduled in Vision §43 (revised). No blockers remain for Stage 6 planning.
 
+**Correction (2026-12-31):** scheduled is not the same as in place. None of these capabilities has been built, and Pantry, Household Timeline, Budget and the Sync Engine have no PRD or Solution Design of their own. The full feature still depends on all of them. The Local Sample Increment below is the only part cleared to start without them.
+
 **Previous blocker language (removed):** The five-capability gap that was logged in Vision §60 Engineering Open Questions has been resolved by scheduling them in Vision §43 Months 1–2.
+
+### Local Sample Increment
+
+**Founder decision, 2026-12-31.** A first slice of this PRD may enter Stage 7 before the prerequisites above are in place, to get a working end-to-end sample early.
+
+| | |
+|---|---|
+| **Includes** | Manual quick-entry (Story 4), review and confirm, pantry and budget update, Timeline entry, 30-second undo, delete. Sign-in against the Firebase emulator |
+| **Leaves out** | Photo capture and extraction, Sync Engine and offline use, push notifications, biometric gate, cloud deployment |
+| **Limits** | Runs on a developer machine with test data only. No real household data, no shared or hosted environment |
+| **Does not change** | ADR-010, the event envelope and catalogue, module boundaries, identity separation (ADR-009). Everything left out remains in MVP-0 scope |
+
+It builds only as much of Pantry, Budget and Timeline as this flow needs; their own features extend it.
+
+**Still to be designed: the Sync Engine.** PDR-012 decides that users resolve conflicts, but no technical specification exists for the queue, reconnect protocol or conflict detection. It belongs in the Technical Architecture as a new section after §37.B, and must exist before Story 3 or any offline work starts.
 
 ---
 

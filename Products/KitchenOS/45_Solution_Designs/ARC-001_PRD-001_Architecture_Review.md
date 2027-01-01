@@ -127,3 +127,17 @@ SD-001's duplicate-detection index referenced columns that did not exist on `rec
 Resolved by adding five columns to the Domain Model `receipts` table — `printed_store_name` (named to disambiguate from `shopping_trips.store_name`, which means something different), `receipt_date`, `extraction_hash` (the match basis PRD-001 names, populated from extraction at proposal time) plus `photo_expires_at`, `photo_kept` (retention policy, PRD-001 OQ-3) — carried in the feature's `CREATE TABLE receipts`, not later ALTERs (the table does not exist until this feature creates it). FK targets: `household_id → households.id` resolves via SD-002's bootstrap, which now creates the household root (founder decision — Household is the root aggregate; ARC-002, Amendment 2); `shopping_trip_id` deliberately carries no FK yet — `shopping_trips` is created by the Shop feature and the constraint lands with it, safe because the column is never written until then. This feature's migration also creates the tables its event consumers write — `pantry_items`, `budgets`, `budget_entries`. Still no new tables beyond the Domain Model's own spec; the `receipt_proposals` hook above remains the path if proposal storage does not fit.
 
 Two contract corrections in the same pass: `GET /receipts/{id}/proposal` returns 409 (not 425 — that code is for replayed TLS early-data, RFC 8470) when the proposal is not ready; and the extraction contract now carries `item_type_rationale` so this review's "classification with rationale" requirement (GOV-001 addendum) is actually satisfiable.
+
+---
+
+## Amendment 2 — 2026-12-31 (local sample increment)
+
+**Scope:** conditions 1 and 2, for the Local Sample Increment only (PRD-001; SD-001, Delivery Increments). Outcome unchanged (Approved with conditions).
+
+Founder decision: the manual-entry slice may be built before the Security Review (condition 1) and before Tech Lead approval of the whole of SD-001 (condition 2), on a developer machine with test data only.
+
+Why this does not weaken the review: condition 1 names four concerns. Three of them — upload validation, image storage ACLs, provider data-handling terms — have no surface in this increment, because it has no upload, no image and no AI call. The fourth, undo/delete authorization, does apply; the increment must cover it with automated tests that one household cannot read, confirm, undo or delete another household's receipt.
+
+**Both conditions apply in full, unchanged, before any of the following:** photo capture or extraction work starts, real household data is entered, or the code is deployed to any shared or hosted environment.
+
+SD-001's proposal-storage hook has been used: `receipt_proposals` is needed (SD-001 Open Question 2). The Domain Model also gains a `ready_for_review` receipt status, `correlation_id` and `confirmed_at` on `receipts`, a nullable budget `amount`, and the Timeline read-model table. This answers ARC-002 follow-up (a) for receipts: one Timeline entry per `correlation_id`. No new event types and no change to ADR-010.

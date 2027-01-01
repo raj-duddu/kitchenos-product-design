@@ -20,6 +20,8 @@ date: 2026
 **Operating Principles:** 5 (Earn Trust Through Transparency), 7 (Truth Before Convenience), 8 (We Are Stewards, Not Owners), 9 (Simplicity Is a Feature)
 
 > **Amended 2026-07-27 by ADR-018** — scope: the "refresh token" throughout this record is now Firebase Authentication's SDK-managed refresh token (issued and rotated by Firebase, not self-issued by our backend), and "revoke every other session" is implemented via Firebase Admin SDK's refresh-token revocation plus our own Redis active-session record, not a purely self-owned session store; decision: unchanged. Single active session per identity, biometric-gated resume exactly as decided below. See History.
+>
+> **Amended 2026-12-31 by founder decision** — scope: how a new login ends the session on another device, as described in the 2026-07-27 amendment above; decision: unchanged. Only our own session record is ended, because Firebase's revocation applies to the whole identity and would also revoke the new device. An ended session cannot be restarted without signing in again. Mechanism: Technical Architecture §37.B.6. See History.
 
 ---
 
@@ -112,6 +114,7 @@ Rejected because: an unresolved contradiction between two sections of the same a
 | 2026-07-21 | Proposed | Product Architect | Session/offline-cache architecture review and resolution conversation |
 | 2026-07-21 | Accepted | Founder | Same review conversation — single-session and biometric-gated-resume policy confirmed |
 | 2026-07-27 | Amended by ADR-018 | Founder, Product Architect | ADR-018 resolved a separate contradiction (TA §23B's Firebase Authentication vs. §37.A/§37.B's self-issued token) in favor of Firebase; this record's refresh-token language is reframed accordingly. The decision itself — single session, biometric-gated resume — is unchanged |
+| 2026-12-31 | Amended by founder decision — a new login no longer revokes Firebase refresh tokens; the new-sign-in rule replaces it. Decision unchanged | @raj-duddu (drafted by Claude) | Firebase emulator test, 2026-12-31; PR # (add on merge) |
 
 ---
 
