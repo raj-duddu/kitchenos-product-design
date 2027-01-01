@@ -36,11 +36,12 @@ Product Design/
 ├── Company/                     ← why the company exists; governs all products
 │   ├── Vision_and_Mission.md   ← company vision, mission, philosophy
 │   ├── Operating_Principles.md  ← ten guiding principles (0–9); company constitution
-│   └── Governance/              ← GDRs, AI Governance, Risk Register
+│   └── Governance/              ← GDRs, AI, Architecture and Change Risk Governance, Risk Register
 │       ├── AI_Governance.md
 │       ├── Architecture_Governance.md
+│       ├── Change_Risk_Governance.md
 │       ├── Risk_Register.md
-│       └── GDRs/                ← GDR-001, GDR-002, ...
+│       └── GDRs/                ← GDR-001, GDR-002, GDR-003, ...
 ├── Products/                    ← one subfolder per product
 │   └── KitchenOS/
 │       ├── 10_Product_Vision.md
@@ -362,8 +363,10 @@ Every topic has exactly one authoritative home. Do not document the same concept
 | AI governance and decision criticality | Governance | `Company/Governance/AI_Governance.md` |
 | Architecture governance (ADR rules, approval, lifecycle) | Governance | `Company/Governance/Architecture_Governance.md` |
 | Risk register | Governance | `Company/Governance/Risk_Register.md` |
+| Change lanes: how risky a change is and who approves it | Governance | `Company/Governance/Change_Risk_Governance.md` |
 | Trusted decision support policy | GDR | `Company/Governance/GDRs/GDR-001_Trusted_Decision_Support.md` |
 | Privacy by design policy | GDR | `Company/Governance/GDRs/GDR-002_Privacy_By_Design.md` |
+| Why process matches risk in a human and AI workforce | GDR | `Company/Governance/GDRs/GDR-003_Match_Process_To_Risk.md` |
 | Ubiquitous language | Domain Model | `Products/KitchenOS/20_Domain_Model.md` |
 | Bounded contexts | Domain Model | `Products/KitchenOS/20_Domain_Model.md` |
 | Aggregate roots and entities | Domain Model | `Products/KitchenOS/20_Domain_Model.md` |
@@ -417,6 +420,7 @@ When creating new documentation, use this table to find the right home. **Never 
 | AI decision criticality, autonomous action thresholds, model governance | Governance | `Company/Governance/AI_Governance.md` |
 | Architecture governance: when to write an ADR, approval rules, ADR lifecycle | Governance | `Company/Governance/Architecture_Governance.md` |
 | Product risk register, likelihood/impact/mitigation | Governance | `Company/Governance/Risk_Register.md` |
+| What makes a change small, normal or high-risk, and who approves it | Governance | `Company/Governance/Change_Risk_Governance.md` (the steps per lane live in `Process/Product_Development_Lifecycle.md`) |
 | A production runbook or infrastructure config | Platform Operations | `Products/KitchenOS/90_Platform_Operations/` |
 | An operational signal (latency, error rate, queue depth, etc.) named during a Stage 5 Architecture Review, before Platform Operations exists as a full document | Monitoring Signals Backlog | `Products/KitchenOS/90_Platform_Operations/OPS-001_Monitoring_Signals_Backlog.md` — an ordinary governed document (`enforced_document_statuses` lifecycle), not a decision record; a running register, entries never deleted, only marked Implemented. Populated by `Templates/Architecture_Review_Checklist.md`'s Infrastructure Impact item. |
 | Customer support workflows, SLAs, Expert onboarding and verification | Customer & Expert Operations | `Products/KitchenOS/95_Customer_Expert_Operations/` |
