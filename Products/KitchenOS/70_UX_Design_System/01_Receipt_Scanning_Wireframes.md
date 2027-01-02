@@ -144,7 +144,7 @@ The core screen. The model's extracted values are shown; only uncertain rows are
 
 ```text
 ┌──────────────────────────────┐
-│ Review receipt        [ ··· ]│  ← overflow: Delete receipt
+│ Review receipt         [ 🗑 ]│  ← Delete receipt (asks first)
 │ Costco · $87.43 · Jul 9      │
 │                              │
 │ ⚠ Total check                │
@@ -194,7 +194,8 @@ The core screen. The model's extracted values are shown; only uncertain rows are
 - The AI auto-classifies each line as food or non-food (e.g., tax, deposit, bag fee). Non-food rows are excluded from the pantry-add set by default and shown in a muted or grouped "not added to pantry" state.
 - The user can override any auto-classification: mark a food row as "not a food item" or mark an excluded non-food row as food. Manual classification per row would violate Principles 1, 7, and 9.
 - The confirm action is always available, even if uncertain rows remain unresolved — the extracted value stands and is correctable later (PantryCorrection). Uncertainty is visible, never blocking (PRD-001 Story 2).
-- A top-right overflow menu (`···`) provides **Delete receipt** — visible but separated from the primary Confirm action, so destructive choice is not placed next to the happy path.
+- An edit control beside the store name corrects the store, date and total. Like row edits, these take effect on confirm.
+- A top-right delete icon provides **Delete receipt** and asks before deleting. It is visible but separated from the primary Confirm action, so destructive choice is not placed next to the happy path. An overflow menu (`···`) is added only when there are further actions to hold; Delete stays visible.
 
 **Row edit state:**
 
@@ -240,7 +241,7 @@ After confirm, the user is returned to the Timeline / Receipts view. The pending
 
 - The confirmation card shows on the Timeline and in the Receipts segment. An **Undo** action is available for ~30 seconds on both surfaces.
 - Tapping Undo reverts the pantry additions and budget spend in a single action, returning the receipt to the review state with a "Confirmation undone" banner.
-- From the review screen, the user can re-confirm or open the overflow menu (`···`) and choose **Delete receipt** to delete the receipt and return to the Receipts segment. This keeps the destructive action visible but separated from the primary Confirm button.
+- From the review screen, the user can re-confirm, or use the **Delete receipt** icon to delete the receipt and return to the Receipts segment. This keeps the destructive action visible but separated from the primary Confirm button.
 - After the window expires, the Undo action disappears. The user can still correct individual items later via the existing pantry correction path (PantryCorrection); the receipt itself remains in the confirmed history.
 - This embodies the reversibility principle: no AI action is irreversible without human confirmation, and undo is treated as trust infrastructure, not polish.
 
@@ -279,7 +280,7 @@ The fallback for PRD-001 Story 4: reached from a failed-extraction notification,
 
 - Optimized for speed over completeness: store, date, and total first; items are added one row at a time with name/quantity/price. Partial entry is legal — the user records what matters to the pantry.
 - No totals-reconciliation banner: there is no extraction to check. All rows are user-asserted, so every row renders settled.
-- "Review N items" leads into Screen 3 (Review & Confirm) with the same primary action, undo window, and overflow Delete — confirmation emits the same `ReceiptItemsConfirmed` → `PantryItemsAddedFromReceipt`, `BudgetSpendRecorded` events (PRD-001 Story 4 AC).
+- "Review N items" leads into Screen 3 (Review & Confirm) with the same primary action, undo window, and Delete icon — confirmation emits the same `ReceiptItemsConfirmed` → `PantryItemsAddedFromReceipt`, `BudgetSpendRecorded` events (PRD-001 Story 4 AC).
 - If reached after a failed scan, the failed capture's image remains attached for reference where available.
 - Voice input is deferred to MVP-1 (PRD-001 Open Question 4).
 

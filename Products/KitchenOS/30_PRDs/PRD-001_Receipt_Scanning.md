@@ -110,6 +110,8 @@ This PRD is a top-of-stack feature, not a foundation: it validates systems it as
 
 It builds only as much of Pantry, Budget and Timeline as this flow needs; their own features extend it.
 
+**Founder decision, 2027-01-01: continue.** The sample was demonstrated on a developer machine and independently reviewed ("accept after fixes"). The review findings are fixed before any new feature starts. The limits above stay in force, and the prerequisites for photo scanning, real household data and any hosted environment remain open.
+
 **Still to be designed: the Sync Engine.** PDR-012 decides that users resolve conflicts, but no technical specification exists for the queue, reconnect protocol or conflict detection. It belongs in the Technical Architecture as a new section after §37.B, and must exist before Story 3 or any offline work starts.
 
 ---
@@ -141,11 +143,12 @@ It builds only as much of Pantry, Budget and Timeline as this flow needs; their 
 - [ ] A totals banner shows whether line items reconcile with the printed total.
 - [ ] The AI auto-classifies non-food lines (tax, deposit, bag fees) and excludes them from the pantry-add set without requiring me to act.
 - [ ] I can edit any row, remove rows, override an AI food/non-food classification, and add missed items.
+- [ ] I can correct the store, date and total before confirming (added 2027-01-01, from the founder's use of the sample).
 - [ ] Tapping an uncertain row shows the scanned receipt image (zoomed to the relevant region where extraction provides one) — verification never requires the paper receipt.
 - [ ] I can confirm with uncertain rows unresolved: the model's extracted value stands, and the item remains correctable later via pantry correction. Uncertainty is visible, never blocking.
 - [ ] One primary action confirms the whole receipt.
 - [ ] After confirmation, an Undo action is visible for a short time window (default 30 seconds) on the success card. Undo reverts the pantry additions and budget spend in one action and returns the receipt to review state.
-- [ ] From the review screen, the user can delete the entire receipt via an overflow menu action; it is not placed adjacent to the primary Confirm button.
+- [ ] From the review screen, the user can delete the entire receipt with a visible delete icon at the top right, which asks before deleting; it is not placed adjacent to the primary Confirm button. (Changed 2027-01-01 from an overflow menu: the founder did not find it there.)
 
 ### Story 3: Offline shopper
 

@@ -54,7 +54,7 @@ No new event *types* beyond those already catalogued in `Products/KitchenOS/20_D
 |---|---|---|---|
 | `ReceiptScanned` | Capture accepted (client) | receipt_id, image_ref, captured_at, quality_flags | Low |
 | `ReceiptOcrCompleted` | Extraction job finishes | receipt_id, proposal_id, totals_check, item_count, needs_review_count | Low |
-| `ReceiptItemsConfirmed` | User confirms review | receipt_id, confirmed_items[], corrections[], excluded_items[] | Medium |
+| `ReceiptItemsConfirmed` | User confirms review | receipt_id, confirmed_items[], corrections[], header_corrections[], excluded_items[] | Medium |
 | `PantryItemsAddedFromReceipt` | Caused by confirmation | pantry_item_ids[], receipt_id | Medium |
 | `BudgetSpendRecorded` | Caused by confirmation | amount, store, receipt_id | Medium |
 | `ReceiptMarkedDuplicate` | Duplicate detected at confirmation | receipt_id, matched_receipt_id, match_basis | Low |
@@ -62,7 +62,7 @@ No new event *types* beyond those already catalogued in `Products/KitchenOS/20_D
 | `PantryReceiptAdditionsReversed` / `BudgetSpendReversed` | Caused by undo | receipt_id, reversed refs | Medium |
 | `ReceiptDeleted` | Delete from review | receipt_id, deleted_at | Low |
 
-All events use the Standard Event Envelope; one scan shares a `correlation_id` end-to-end; `learning_impact`: unedited confirms → `learning`, edited rows → `correction_signal`, unresolved-uncertainty rows flagged unverified.
+All events use the Standard Event Envelope; one scan shares a `correlation_id` end-to-end; `learning_impact`: unedited confirms → `learning`, edited rows or an edited store, date or total → `correction_signal`, unresolved-uncertainty rows flagged unverified.
 
 ---
 
@@ -175,7 +175,7 @@ proposal rows and leaves the `ReceiptDeleted` event as the record.
 - **Pantry, undo:** the quantity this receipt added is subtracted, never below zero. Rows stay (no hard deletes, Domain Model); items at zero are not shown.
 - **Budget, confirm:** records the printed total; if there is none, the sum of all rows still on the receipt, food and non-food. Period selection follows the Domain Model Budget invariant. Currency defaults to USD.
 - **Budget, undo:** a negative entry, never an edit.
-- **Finding what to reverse:** handlers ask the Event module for the latest event of a given type under the receipt's `correlation_id`. This is the one permitted read of `domain_events` by a domain module: a reversal must name the event it reverses (`reversal_of`). Household state is never read from it.
+- **Finding what to reverse:** handlers ask the Event module for the event of a given type, under the receipt's `correlation_id`, that no other event reverses yet. There is at most one, so the answer never depends on a clock. This is the one permitted read of `domain_events` by a domain module: a reversal must name the event it reverses (`reversal_of`). Household state is never read from it.
 
 ### Flutter (mobile)
 
@@ -238,7 +238,8 @@ proposal rows and leaves the `ReceiptDeleted` event as the record.
 | Extraction fails | Notification with retake + manual quick-entry (same confirmation flow/events) |
 | Extraction slow / provider down | Pending card explains delay; automatic retry with backoff; manual entry offered |
 | Totals mismatch | Proposal marked low-confidence; amber banner; user marks tax/deposit or corrects rows |
-| Duplicate at confirmation | 409; `ReceiptMarkedDuplicate`; no pantry additions |
+| Duplicate at confirmation | 409; `ReceiptMarkedDuplicate`; no pantry additions. The check uses the corrected store and date |
+| Wrong store, date or total | Editable in review, before anything reaches pantry or spend. Once confirmed, only by undoing within the window |
 | Undo after window expiry | 410; UI hides Undo at expiry; PantryCorrection path remains |
 | Confirm with unresolved uncertain rows | Allowed; extracted values stand; rows flagged unverified for learning |
 | Offline capture | Image queued locally; "waiting for connection"; resumes without user action |
@@ -276,7 +277,7 @@ proposal rows and leaves the `ReceiptDeleted` event as the record.
 | POST | /receipts/{id}/undo | Undo within window | 401/403, 404, 410 window expired |
 | DELETE | /receipts/{id} | Delete receipt + image + proposal | 401/403, 404, 409 already confirmed (must undo first) |
 
-Another household's receipt returns 404, not 403, so its existence is not disclosed. The confirm request carries the full reviewed row list; a proposal row missing from it counts as removed. The server, not the client, works out corrections and exclusions by comparing with the proposal.
+Another household's receipt returns 404, not 403, so its existence is not disclosed. The confirm request carries the full reviewed row list; a proposal row missing from it counts as removed. It may also carry a corrected `store_name`, `receipt_date` or `total_amount`: a field that is not sent stays as it was, and `null` clears it. What changed is recorded in `header_corrections`, compared with the values shown in that review. The server, not the client, works out corrections and exclusions by comparing with the proposal.
 
 Manual entry emits no event of its own: nothing was scanned and no household state has changed. Its first event is `ReceiptItemsConfirmed`, with `source_type: manual`.
 
