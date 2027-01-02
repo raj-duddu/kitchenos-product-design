@@ -119,3 +119,11 @@ Also added to the bootstrap scope: `identity_sessions` (TA §37.A) alongside `id
 **Scope:** bootstrap scope and migration split; outcome unchanged (Approved with conditions).
 
 Founder decision: `households` is the root aggregate — every domain table and every `domain_events` row keys off `household_id` — so deferring it to a future auth SD would leave both current SDs building on schema that does not exist. Bootstrap scope now includes the household root: `persons`, `households`, `household_memberships`. This is the same "every other table depends on it" argument that put `identities` in bootstrap; `persons` rides along because the §37.A bootstrap endpoint writes identity → person → household → membership as one chain. Migration split becomes V001–V004: the household root moves ahead of `domain_events`, which lets `domain_events.household_id` carry a real FK to `households` — DB-level enforcement of the "an event without a household_id is a bug" invariant. `persons`/`households`/`household_memberships` live in the default schema — `identities` and `persons` must stay schema-separated (ADR-009). The bootstrap acceptance criterion now asserts the full chain (identities row + persons row + default household + admin membership), matching §37.A.
+
+---
+
+## Amendment 3 — 2026-12-31 (condition 1 met)
+
+**Scope:** condition 1 only; outcome unchanged (Approved with conditions).
+
+ADR-019 was independently reviewed and then accepted by the founder on 2026-12-31. The founder's acceptance leaves one conflict open: events cannot be deleted, while GDR-002 gives users the right to delete their data. It must be settled before any real user data is stored. Conditions 2–5 are unchanged.
