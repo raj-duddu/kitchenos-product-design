@@ -6,7 +6,7 @@ status: active
 owner: founders
 scope: company-wide
 applies_to: [KitchenOS, all future products]
-depends_on: [GOV-003]
+depends_on: [GOV-003, GOV-004]
 referenced_by: []
 tags: [governance, ci, quality-gates, github, enforcement]
 date: 2026
@@ -33,6 +33,7 @@ Enforcement follows the same principle as agents: **gates contain enforcement, n
 | 5 | No one approves their own change | Branch protection: PRs required, ≥1 approving review | `Company/Governance/Architecture_Governance.md` — Approval: "No single person approves their own ADR" |
 | 6 | Governance changes require founder sign-off | `CODEOWNERS` on `Company/`, `60_Decision_Records/`, `Agents/`, and the gate tooling itself | `Company/Governance/Architecture_Governance.md` — Approval thresholds; GDR precedence |
 | 7 | Author self-attestation of what machines cannot check | `.github/pull_request_template.md` checklist | One-home rule; three-alternatives rule; GDR conflict check |
+| 8 | A change gets the review its lane requires *(planned — the rule is in effect, the automated check is not built yet)* | Lane check in each implementation repository's CI, comparing changed files with its list of High-risk paths | `Company/Governance/Change_Risk_Governance.md` |
 
 ---
 
@@ -73,6 +74,7 @@ At founding stage with two founders, "require approvals: 1" plus CODEOWNERS impl
 
 ## Known Debt
 
+- **Lanes are policy, not yet automation (gate 8).** Until the lane check exists, a founder confirms the lane by hand. This repository's branch protection and `CODEOWNERS` currently ask for founder review on every file, which is stricter than the Small and Normal lanes require. Relax that only after the lane check works.
 - The 22 decision records that predate enforcement (11 ADRs, 9 PDRs, 2 GDRs) lack the `operating_principles:` frontmatter field and the `History` section. Both surface as CI warnings. Backfill deliberately — citing principles is a judgment call; History rows for pre-enforcement records can state `pre-dates History enforcement` with the original date.
 
 ---

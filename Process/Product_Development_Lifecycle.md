@@ -4,8 +4,8 @@ title: KitchenOS Product Development Lifecycle
 type: process
 status: active
 owner: product
-depends_on: []
-referenced_by: []
+depends_on: [GDR-003, GOV-004, GOV-003]
+referenced_by: [GOV-004]
 tags: [process, lifecycle, stage-gates, delivery, development, ai-agents, governance]
 date: 2026
 ---
@@ -83,6 +83,25 @@ Product Design/
 
 **Current vs. Future:**
 Stages 1–9 are active at MVP. Stages 10–12 become operational post-launch. All stages are documented now so the process is ready when needed.
+
+---
+
+## Lanes
+
+Not every change needs every stage. `Company/Governance/Change_Risk_Governance.md` decides which lane a change is in and who approves it. This table says what each lane does. Why we work this way, including the Stage 6 task format and early samples, is recorded in GDR-003.
+
+| Stage | Small | Normal | High-risk |
+|---|---|---|---|
+| 1–2 Idea, Discovery | Skip | A few lines in the PRD's Background section | Full stage |
+| 3 Product Definition | Skip | Short PRD: problem, scope, acceptance criteria, scenarios | Full PRD |
+| 4 UX Design | Skip | Only if a screen changes | Full stage, including error and empty states |
+| 5 Architecture | Skip | Confirm that no High-risk trigger applies; brief design section in the PRD | Architecture Review Checklist, Solution Design if complex, Security Review if flagged |
+| 6 Planning | One task | Task list | Task list, approved by a founder |
+| 7 Development | Tests for the change; independent review | Full stage | Full stage; founder approval to merge |
+| 8 Testing | Automated tests | The test types that apply to the change | Every applicable test type, plus founder acceptance |
+| 9 Release | Normal pipeline | Behind a feature flag | Behind a feature flag, with a rehearsed rollback |
+
+A Normal change with nothing visible to users, such as a refactor or a dependency patch, needs no PRD or feature flag. Where a stage below asks for more documentation than the lane requires, the lane wins. A lane never overrides `Company/Governance/`, the Engineering Handbook, the bug and regression gates, or the P1 hotfix route. If a change turns out to meet a High-risk trigger partway through, stop and complete the stages it skipped before continuing.
 
 ---
 
@@ -233,24 +252,43 @@ Stage 5 has two parts that may overlap for simple features or run sequentially f
 
 ## Stage 6 — Planning
 
-**Question:** How do we break this into executable work?
+**Question:** Could someone with no memory of our earlier conversations, human or AI, do each task correctly?
+
+People fill gaps by asking a colleague. Agents fill gaps by guessing. A task must therefore carry what it needs, and say when to stop and ask.
 
 **Activities:**
-- Break the PRD into engineering tasks.
-- Estimate effort.
-- Identify dependencies between tasks.
-- Assign tasks to engineers or AI agents.
-- Confirm Definition of Done is agreed (`Templates/Definition_of_Done.md`).
+- Break the work into tasks, each small enough for one person to review in one sitting.
+- Write each task using the fields below.
+- Order the tasks. Tasks that would change the same files run one after another, not in parallel.
+- Name who does each task and who reviews it. They are never the same person or agent.
+- Confirm which items in `Templates/Definition_of_Done.md` apply.
+
+**Every task states:**
+
+| Field | What it says |
+|---|---|
+| Goal | The outcome, linked to a PRD scenario or acceptance criterion |
+| Lane | Small, Normal or High-risk, with a one-line reason |
+| Read first | The exact documents and sections needed, and no more |
+| Boundaries | The modules it may change, and anything it must not touch |
+| Proof | The tests or commands that must pass, agreed before the code is written |
+| Stop and ask when | At least: a specification contradicts itself, a new dependency or event name seems necessary, or the work leaves its boundaries |
+| Done by / reviewed by | Two different people or agents |
+
+A Small change needs only Goal, Lane and Proof.
+
+**Size, not hours.** Tasks are not estimated in time. If a task is too big to review in one sitting, split it.
 
 **Gate criteria — cannot proceed to Stage 7 until:**
-- [ ] Tasks created with estimates.
-- [ ] Dependencies identified.
-- [ ] Definition of Done confirmed for all tasks.
+- [ ] Every task has all the fields its lane requires.
+- [ ] Every PRD scenario in scope is covered by at least one task.
+- [ ] Order and file conflicts are identified.
+- [ ] High-risk work: a founder has approved the task list.
 
 **Outputs:**
-- Sprint tasks / engineering tickets.
+- Tasks, kept as issues in the product's implementation repository (Stage 6+ artifacts live there, ADR-013). Each pull request links to its task.
 
-**Responsible:** Engineering Lead / Scrum Agent.
+**Responsible:** Engineering Manager role (`Agents/Engineering_Manager.md`).
 
 ---
 
@@ -312,7 +350,7 @@ Every bug found at any testing level is classified by severity before routing.
 
 | Severity | Definition | Example | Release Impact |
 |---|---|---|---|
-| **P1 — Blocker** | Feature cannot be used at all; data loss or safety risk | Receipt scan crashes app; allergy check skipped | Blocks release entirely |
+| **P1 — Blocker** | Feature cannot be used at all; data loss, safety risk, or a weakness that could expose household data, bypass access control or disable a safety check | Receipt scan crashes app; allergy check skipped | Blocks release entirely |
 | **P2 — Critical** | Core functionality broken for most users; no workaround | Pantry not updating after cook; shopping list not saving | Blocks release |
 | **P3 — Major** | Significant degradation with a workaround; affects many users | Wrong item count displayed; offline mode shows stale data | Deferred to next sprint unless close to fix |
 | **P4 — Minor** | Cosmetic or edge-case issue; low user impact | Spacing inconsistency; tooltip typo | Deferred to backlog |
@@ -467,6 +505,36 @@ Every stage produces or updates exactly one class of documents. Nothing gets los
 
 ---
 
+## Early Samples (Exception Path)
+
+**Question:** Can we learn something important by running a small slice before every gate is met?
+
+An early sample is a thin, working slice of a feature that already has a PRD. It moves some gates later. It never removes one.
+
+**A sample may start when:**
+- [ ] A founder has approved it, by name and date, whatever its lane.
+- [ ] The PRD exists, with acceptance criteria and wireframes for the slice being built (Stages 3–4).
+- [ ] The PRD has a sample section stating what is included, what is left out, the limits, and every gate being deferred.
+- [ ] If a Stage 5 condition is deferred, the Architecture Review carries a dated amendment saying why that is safe for this slice.
+- [ ] A Stage 6 task list exists for the slice.
+
+**Limits, for as long as it is a sample:**
+- It runs on a developer machine with test data only. No real household data, and no use in a shared or hosted environment. If the code is merged, it stays switched off in every hosted environment.
+- It is behind a feature flag that is off by default, and the software refuses to start in production with the flag on.
+- One sample at a time.
+
+**Gates that can be deferred:** full Solution Design approval, Security Review, prerequisite features, offline behaviour, and Stage 8 testing beyond the slice itself.
+
+**Never deferred:** GDRs, accepted ADRs, Domain Model names and invariants, automated tests for the slice, and review by someone other than the author (human or agent) before merge.
+
+**A sample ends in one of two ways:**
+- **Continue:** every deferred gate is met, in full, before real data, any hosted environment, or work beyond the slice. The PRD's sample section records each one as it closes.
+- **Stop:** the code is removed, and what was learned is recorded in the PRD.
+
+The founder makes that choice when the sample is first demonstrated. An undecided sample blocks the next one.
+
+---
+
 ## AI Agent Assignments *(Future State)*
 
 When AI agents are introduced, each stage has a designated responsible agent. Stage gates become agent handoff contracts: an agent cannot pass output to the next agent until all gate criteria are met.
@@ -478,7 +546,7 @@ When AI agents are introduced, each stage has a designated responsible agent. St
 | 3 — Product Definition | Product Agent | Discovery notes | PRD, BDD scenarios |
 | 4 — UX Design | Design Agent | PRD, Design System | Wireframes, UXDR |
 | 5 — Architecture Review | Architect Agent | PRD, Domain Model | Updated Domain Model, ADR |
-| 6 — Planning | Scrum Agent | PRD, Architecture | Engineering tickets |
+| 6 — Planning | Engineering Manager Agent | PRD, Solution Design, change lane | Tasks as issues in the implementation repository |
 | 7 — Development | Flutter Agent + Backend Agent | Tickets, Engineering Handbook | Code + tests |
 | 8 — Testing | QA Agent | PRD acceptance criteria, code | QA sign-off |
 | 9 — Release | DevOps Agent | Tested code, rollback plan | Deployed feature |
@@ -490,10 +558,11 @@ When AI agents are introduced, each stage has a designated responsible agent. St
 
 ## Governance Summary
 
-Three types of governance activity and where they are defined:
+Governance activities and where they are defined:
 
 | Activity | When It Happens | Defined In |
 |---|---|---|
+| Change lane and who approves | Before Stage 6; rechecked at every review | `Company/Governance/Change_Risk_Governance.md` |
 | Stage Gate approval | Between every stage | This document |
 | Definition of Done | Stage 7 (Development) | `Templates/Definition_of_Done.md` |
 | Architecture Review | Stage 5 | `Templates/Architecture_Review_Checklist.md` |
